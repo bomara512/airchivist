@@ -7,6 +7,10 @@ const CHANNEL_TITLE_SELECTOR =
   'yt-page-header-renderer h1, .page-header-view-model-wiz__page-header-title, ' +
   '#channel-header #text, ytd-channel-name #text';
 
+// The channel-name link under a watch page's title. DOM-version-dependent like
+// CHANNEL_TITLE_SELECTOR: the first thing to check if it stops lighting up.
+const VIDEO_CHANNEL_LINK_SELECTOR = '#above-the-fold ytd-video-owner-renderer ytd-channel-name a';
+
 function channelUrlFrom(match) {
   // match[1] is the canonical path segment (@handle, channel/UC…, c/name, user/name).
   return `https://www.youtube.com/${match[1]}`;
@@ -93,6 +97,44 @@ async function checkCurrentChannel() {
   } catch { /* Airchivist unreachable */ }
 }
 
+// ── Channel name under the current video's title ──────────────────────────
+
+function _videoChannelLink() {
+  return document.querySelector(VIDEO_CHANNEL_LINK_SELECTOR);
+}
+
+// The canonical channel URL the link points at, or null.
+function _linkedChannelUrl(link) {
+  const m = link && YT_CHANNEL_RE.exec(link.href);
+  return m ? channelUrlFrom(m) : null;
+}
+
+async function checkCurrentVideoChannel() {
+  const prev = _videoChannelLink();
+  if (prev) prev.style.color = '';
+
+  const id = extractId(location.href);
+  if (!id) return;
+
+  const link = await waitFor(VIDEO_CHANNEL_LINK_SELECTOR);
+  if (!link || extractId(location.href) !== id) return;
+  const channelUrl = _linkedChannelUrl(link);
+  if (!channelUrl) return;
+
+  try {
+    const data = await browser.runtime.sendMessage({
+      action: 'fetchChannelStatus', url: channelUrl,
+    });
+    if (data.status !== 'exists') return;
+    // YouTube reuses the owner block across in-page navigation, so only color the
+    // link if it still points at the channel this answer is about.
+    const el = _videoChannelLink();
+    if (extractId(location.href) === id && _linkedChannelUrl(el) === channelUrl) {
+      el.style.color = TITLE_COLOR.exists;
+    }
+  } catch { /* Airchivist unreachable */ }
+}
+
 // ── Related video titles ──────────────────────────────────────────────────
 
 let _relObserver = null;
@@ -148,6 +190,7 @@ function watchRelated() {
 function run() {
   if (extractId(location.href)) {
     checkCurrentVideo();
+    checkCurrentVideoChannel();
     watchRelated();
     return;
   }
@@ -171,7 +214,9 @@ if (typeof module === 'undefined') {
 } else {
   module.exports = {
     extractId, channelUrlFrom, waitFor,
-    checkCurrentVideo, checkCurrentChannel, scanRelated, watchRelated, run,
+    checkCurrentVideo, checkCurrentChannel, checkCurrentVideoChannel,
+    scanRelated, watchRelated, run,
     YT_ID_RE, YT_CHANNEL_RE, TITLE_COLOR, CHANNEL_TITLE_SELECTOR,
+    VIDEO_CHANNEL_LINK_SELECTOR,
   };
 }

@@ -225,6 +225,18 @@ The content script now also injects on channel pages, not just `/watch*` — `co
 
 **Known limitation:** `CHANNEL_TITLE_SELECTOR` is a best-effort list of selectors covering known YouTube channel-header DOM shapes as of this writing; like the video-title selectors above, it is DOM-version-dependent and is the first thing to check/extend if the green title stops appearing after a YouTube layout change. Also, since the status check is URL-based, a channel viewed via a URL form different from the one it was stored under will not light up (a missing signal, not a false positive).
 
+### Phase 3c — Video page channel name ✅ IMPLEMENTED (2026-12-10)
+
+On a watch page, the channel name under the video title is colored green (`TITLE_COLOR.exists`) when that channel is bookmarked in Airchivist, the same signal the channel page's header gives. `checkCurrentVideoChannel()` runs from `run()`'s watch-page branch beside `checkCurrentVideo()`, unawaited, so the title check and the channel check succeed or fail independently and a bookmarked channel lights up whether or not the video itself is saved.
+
+It reads the owner block's channel link (`VIDEO_CHANNEL_LINK_SELECTOR`), normalizes the link's URL with the same `YT_CHANNEL_RE`/`channelUrlFrom` the channel page uses, and asks the existing `fetchChannelStatus` background action. No backend or background-script change: the video page and the channel page use one lookup, so a channel can never light up on one and not the other.
+
+**Bookmarked channels only, by decision (2026-12-10).** About 1,041 channels exist in the database only because a video of theirs was saved; they are stored under their `channel/UC…` URL alone, and are not bookmarked. They stay uncolored, matching the channel page. Coloring them would need a server-side lookup by channel ID, and the channel page would have to change the same way.
+
+**Stale-link guard.** YouTube reuses the owner block across in-page navigation, so its link can still point at the previous video's channel for a moment. Like `checkCurrentVideo`, the function clears the previous color first and bails if the video ID changes while it waits. Before coloring, it also re-reads the link and only colors it if it still points at the channel the answer was about.
+
+**Known limitation:** `VIDEO_CHANNEL_LINK_SELECTOR` is DOM-version-dependent, like `CHANNEL_TITLE_SELECTOR`, and is the first thing to check if the channel name stops lighting up after a YouTube layout change. Channel names on the related-video cards in the sidebar are not colored; that is an open TODO item.
+
 ### Phase 4 — Bookmark watcher (optional)
 
 - `background.js` listens to `browser.bookmarks.onCreated`

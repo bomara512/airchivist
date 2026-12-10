@@ -4,6 +4,29 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-10
+
+### feat: highlight a bookmarked channel's name on the video page
+
+On a YouTube video page, the channel name under the title now turns the same green
+as a saved video's title when that channel is bookmarked in Airchivist. Before, only
+the channel page itself showed this. The new check uses the channel page's existing
+lookup, so the two pages always agree, and it needed no server change. It runs
+independently of the title check, so a bookmarked channel lights up whether or not
+the video is saved. It re-checks the channel link before coloring it, because YouTube
+reuses that part of the page when you move between videos.
+
+- Pro: you can tell from any video whether you already follow its creator in
+  Airchivist, without opening the channel page.
+- Con: only bookmarked channels light up. The ~1,041 channels that are in the
+  database only because you saved one of their videos stay uncolored, by decision,
+  to match the channel page.
+- Con: the selector for the channel name is tied to YouTube's current page structure
+  and will need updating when YouTube changes it. Sidebar cards are not covered yet
+  (TODO).
+
+---
+
 ## 2026-12-09
 
 ### change: the refresh is a manual command; the launchd template is gone

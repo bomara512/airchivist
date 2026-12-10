@@ -21,7 +21,8 @@ describe('module exports', () => {
   test('exports the functions a test needs to drive', () => {
     for (const name of [
       'extractId', 'channelUrlFrom', 'waitFor',
-      'checkCurrentVideo', 'checkCurrentChannel', 'scanRelated', 'run',
+      'checkCurrentVideo', 'checkCurrentChannel', 'checkCurrentVideoChannel',
+      'scanRelated', 'run',
     ]) {
       expect(typeof content[name]).toBe('function');
     }
@@ -234,6 +235,120 @@ describe('checkCurrentChannel', () => {
   });
 });
 
+describe('checkCurrentVideoChannel', () => {
+  const VIDEO_URL = 'https://www.youtube.com/watch?v=aaaaaaaaaa1';
+  const GREEN = 'rgb(56, 142, 60)';
+
+  // Absolute, because that is what `link.href` reads on YouTube itself. A relative
+  // href would resolve against jsdom's http://localhost/ and never match.
+  const YT = 'https://www.youtube.com';
+
+  function withOwnerLink(href = `${YT}/@someone`) {
+    document.body.innerHTML = `
+      <div id="above-the-fold">
+        <ytd-video-owner-renderer><ytd-channel-name>
+          <a href="${href}">Some Channel</a>
+        </ytd-channel-name></ytd-video-owner-renderer>
+      </div>
+    `;
+    return document.querySelector(content.VIDEO_CHANNEL_LINK_SELECTOR);
+  }
+
+  test('tints the channel name green when the channel is bookmarked', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink();
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'exists' });
+    await content.checkCurrentVideoChannel();
+    expect(link.style.color).toBe(GREEN);
+  });
+
+  test('sends the canonical channel URL from the owner link', async () => {
+    setLocation(VIDEO_URL);
+    withOwnerLink(`${YT}/@someone/videos`);
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'not_found' });
+    await content.checkCurrentVideoChannel();
+    expect(global.browser.runtime.sendMessage).toHaveBeenCalledWith({
+      action: 'fetchChannelStatus', url: 'https://www.youtube.com/@someone',
+    });
+  });
+
+  test('handles an owner link in channel/UC form', async () => {
+    setLocation(VIDEO_URL);
+    withOwnerLink(`${YT}/channel/UCabcdefghijklmnopqrstuv`);
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'not_found' });
+    await content.checkCurrentVideoChannel();
+    expect(global.browser.runtime.sendMessage).toHaveBeenCalledWith({
+      action: 'fetchChannelStatus',
+      url: 'https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv',
+    });
+  });
+
+  test('leaves the name alone when the channel is not bookmarked', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink();
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'not_found' });
+    await content.checkCurrentVideoChannel();
+    expect(link.style.color).toBe('');
+  });
+
+  test('clears a stale color from the previous video before checking', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink();
+    link.style.color = GREEN;  // left over from the last video's channel
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'not_found' });
+    await content.checkCurrentVideoChannel();
+    expect(link.style.color).toBe('');
+  });
+
+  test('does not tint if navigation moved to another video mid-flight', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink();
+    global.browser.runtime.sendMessage.mockImplementation(() => {
+      setLocation('https://www.youtube.com/watch?v=zzzzzzzzzz9');
+      return Promise.resolve({ status: 'exists' });
+    });
+    await content.checkCurrentVideoChannel();
+    expect(link.style.color).toBe('');
+  });
+
+  test('does not tint if the owner link now points at a different channel', async () => {
+    // YouTube reuses the owner block across in-page navigation, so the answer for
+    // the channel we asked about must not color whatever the link points at now.
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink(`${YT}/@someone`);
+    global.browser.runtime.sendMessage.mockImplementation(() => {
+      link.setAttribute('href', `${YT}/@other`);
+      return Promise.resolve({ status: 'exists' });
+    });
+    await content.checkCurrentVideoChannel();
+    expect(link.style.color).toBe('');
+  });
+
+  test('an unreachable Airchivist leaves the page untouched', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink();
+    global.browser.runtime.sendMessage.mockRejectedValue(new Error('no connection'));
+    await expect(content.checkCurrentVideoChannel()).resolves.toBeUndefined();
+    expect(link.style.color).toBe('');
+  });
+
+  test('does nothing when the page is not a watch page', async () => {
+    setLocation('https://www.youtube.com/feed/subscriptions');
+    withOwnerLink();
+    await content.checkCurrentVideoChannel();
+    expect(global.browser.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test('gives up quietly when no owner link ever appears', async () => {
+    setLocation(VIDEO_URL);
+    document.body.innerHTML = '';
+    const promise = content.checkCurrentVideoChannel();
+    jest.advanceTimersByTime(5000);
+    await expect(promise).resolves.toBeUndefined();
+    expect(global.browser.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe('scanRelated', () => {
   function withCards(...ids) {
     document.body.innerHTML = ids.map(id => `
@@ -320,6 +435,25 @@ describe('run', () => {
     await flushPromises();
     expect(global.browser.runtime.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'fetchStatus' })
+    );
+  });
+
+  test('on a watch page, also checks the channel under the title', async () => {
+    setLocation('https://www.youtube.com/watch?v=aaaaaaaaaa1');
+    document.body.innerHTML = `
+      <div id="above-the-fold"><div><h1>T</h1></div>
+        <ytd-video-owner-renderer><ytd-channel-name>
+          <a href="https://www.youtube.com/@someone">Some Channel</a>
+        </ytd-channel-name></ytd-video-owner-renderer>
+      </div>
+    `;
+    content.run();
+    await flushPromises();
+    expect(global.browser.runtime.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'fetchStatus' })
+    );
+    expect(global.browser.runtime.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'fetchChannelStatus' })
     );
   });
 
