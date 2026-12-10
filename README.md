@@ -98,46 +98,31 @@ Once a library is ingested, re-fetch metadata for the videos most overdue for a 
 airchivist-crawler refresh --db airchivist.db
 ```
 
-This refreshes the 200 stalest videos by default (`--limit` to change that) and prints a
-one-line summary, e.g. `refreshed 200 of 2958 (196 ok, 3 deleted, 1 private) in 5m12s`. Run
-`airchivist-crawler refresh --help` for all options.
+Each run refreshes the 200 least recently refreshed videos, starting with any that have
+never been refreshed. At the default 1.5-second pause between videos that takes about
+10 minutes. A 3,000-video library is fully covered after about 15 runs, so how current it
+stays depends on how often you run this. Nothing runs it automatically.
 
-## Scheduling the refresh
+- `--limit N` refreshes N videos instead of 200.
+- `--delay SECONDS` changes the pause between videos. Going much lower risks YouTube
+  rate-limiting the run.
 
-`airchivist-crawler refresh` re-fetches the 200 least-recently-updated videos, so
-running it nightly cycles a 3,000-video library about every two weeks. A `launchd`
-template is in `scripts/com.airchivist.refresh.plist`.
+All output goes to stdout: one `WARNING` line for each video that could not be fetched,
+saying why, then a summary line:
 
-1. Find the absolute path to the installed command: `which airchivist-crawler`
-2. Run it by hand once first, so a misconfiguration surfaces where you can see it:
-   `airchivist-crawler refresh --db airchivist.db --limit 5`
-3. Copy the template into place:
-
-```bash
-cp scripts/com.airchivist.refresh.plist ~/Library/LaunchAgents/
+```
+WARNING crawler.metadata_fetcher: deleted dQw4w9WgXcQ: ERROR: [youtube] dQw4w9WgXcQ: This video is unavailable
+refreshed 200 of 2958 (196 ok, 3 deleted, 1 private) in 10m02s
 ```
 
-4. Edit **the copy** — `~/Library/LaunchAgents/com.airchivist.refresh.plist`, not the
-   one in the repo — replacing both `/REPLACE/` paths and the log path. launchd does
-   no shell expansion: a `~` is a literal directory name, and a relative command is
-   never found. (Editing the repo's template instead leaves your home-directory paths
-   in `git status`.)
-5. Load it:
+To keep a record, redirect it to a file. `>>` appends, so the file collects every run:
 
 ```bash
-launchctl load ~/Library/LaunchAgents/com.airchivist.refresh.plist
+airchivist-crawler refresh --db airchivist.db >> refresh.log
 ```
 
-Check that launchd knows about it with `launchctl list | grep airchivist`, and read
-the log to see what a run did — each run ends with one line like
-`refreshed 200 of 2958 (196 ok, 3 deleted, 1 private) in 5m12s`.
-
-If the log file is empty *and* `launchctl list` shows a non-zero status for the job,
-the command path is wrong. launchd's spawn failure goes to the system log and it
-never opens the job's own log file, so an empty log is a symptom of the job never
-starting, not of a silent run — check the `ProgramArguments` path with `which`.
-
-To stop it: `launchctl unload ~/Library/LaunchAgents/com.airchivist.refresh.plist`.
+A video that fails only because of a network problem is retried the next time its turn
+comes round. Run `airchivist-crawler refresh --help` for all options.
 
 ## Run the app
 

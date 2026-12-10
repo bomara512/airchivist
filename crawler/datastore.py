@@ -194,8 +194,8 @@ class Datastore:
         On a successful fetch this refreshes the descriptive columns. On any other
         status it writes ONLY fetch_status, fetch_error and last_fetched_at, leaving
         title/channel/thumbnail/view count/duration at their last known values —
-        because `fetch_metadata`'s failure path returns those as None, and a nightly
-        job that wrote them through would erase the record of what a since-deleted
+        because `fetch_metadata`'s failure path returns those as None, and a refresh
+        that wrote them through would erase the record of what a since-deleted
         video was. That is the whole reason this method exists rather than reusing
         `upsert_video`.
 
@@ -319,7 +319,7 @@ class Datastore:
         """Record that a fetch was tried, without recording an outcome.
 
         Writes `last_fetched_at` and **deliberately nothing else** — not
-        `fetch_status`, not `fetch_error`. It exists for the nightly refresh's
+        `fetch_status`, not `fetch_error`. It exists for the refresh's
         unexpected-exception path, where a bare network or OS error says nothing
         about the video itself, so the last status that did know must stay put.
 

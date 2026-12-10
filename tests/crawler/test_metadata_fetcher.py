@@ -1,9 +1,15 @@
+import logging
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from crawler.metadata_fetcher import fetch_channel_metadata, fetch_metadata
+from crawler.metadata_fetcher import (
+    _CHANNEL_YDL_OPTS,
+    _YDL_OPTS,
+    fetch_channel_metadata,
+    fetch_metadata,
+)
 from crawler.models import ChannelMetadata, VideoMetadata
 
 _GOOD_INFO = {
@@ -201,6 +207,37 @@ _GOOD_CHANNEL_INFO = {
     "thumbnail": "https://yt3.ggpht.com/rick-avatar.jpg",
 }
 
+class TestYtDlpOutput:
+    """yt-dlp must not print on its own. It writes "ERROR:" lines straight to stderr,
+    which splits one run's output across two streams, and the same message is
+    already returned to the caller as `fetch_error` and logged from there."""
+
+    @pytest.mark.parametrize("opts", [_YDL_OPTS, _CHANNEL_YDL_OPTS])
+    def test_does_not_print_errors_itself(self, opts, capsys):
+        import yt_dlp
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.to_stderr("ERROR: [youtube] dQw4w9WgXcQ: This video is unavailable")
+        captured = capsys.readouterr()
+        assert captured.err == ""
+        assert captured.out == ""
+
+    def test_failed_video_fetch_is_logged_as_a_warning(self, caplog):
+        import yt_dlp
+        error = yt_dlp.utils.DownloadError("ERROR: [youtube] dQw4w9WgXcQ: This video is unavailable")
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL", return_value=_make_ydl_mock(error=error)):
+            with caplog.at_level(logging.WARNING, logger="crawler.metadata_fetcher"):
+                fetch_metadata("dQw4w9WgXcQ", delay=0)
+        [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert "deleted" in record.getMessage()
+        assert "dQw4w9WgXcQ: This video is unavailable" in record.getMessage()
+
+    def test_successful_fetch_logs_no_warning(self, caplog):
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL", return_value=_make_ydl_mock()):
+            with caplog.at_level(logging.WARNING, logger="crawler.metadata_fetcher"):
+                fetch_metadata("dQw4w9WgXcQ", delay=0)
+        assert caplog.records == []
+
+
 _CHANNEL_URL = "https://www.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw"
 
 
@@ -329,6 +366,17 @@ class TestFetchChannelMetadata:
                    return_value=_make_channel_ydl_mock(error=error)):
             result = fetch_channel_metadata(_CHANNEL_URL, delay=0)
         assert result.fetch_error == "ERROR: Unable to download webpage"
+
+    def test_failed_channel_fetch_is_logged_as_a_warning(self, caplog):
+        import yt_dlp
+        error = yt_dlp.utils.DownloadError("ERROR: Unable to download webpage")
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL",
+                   return_value=_make_channel_ydl_mock(error=error)):
+            with caplog.at_level(logging.WARNING, logger="crawler.metadata_fetcher"):
+                fetch_channel_metadata(_CHANNEL_URL, delay=0)
+        [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert _CHANNEL_URL in record.getMessage()
+        assert "Unable to download webpage" in record.getMessage()
 
     def test_handles_missing_optional_fields(self):
         sparse = {"channel_id": "UCabc", "channel": "Test",

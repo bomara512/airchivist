@@ -51,9 +51,9 @@ def run_refresh(
 
     `fetch` is injectable so tests can drive the loop without yt-dlp or a network.
 
-    One video's unexpected failure never aborts the run: a nightly job that gave up
-    on the first transient network error would silently stop maintaining the library,
-    and the failure would only be visible to someone reading the log. Such a video is
+    One video's unexpected failure never aborts the run: a run that gave up on the
+    first transient network error would throw away the rest of its batch, and the
+    failure would only be visible to someone reading the output. Such a video is
     counted under FAILED, keeps its stored status and error, and has only its
     `last_fetched_at` bumped so it goes to the back of the rotation.
     """

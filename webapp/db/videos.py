@@ -463,7 +463,7 @@ def get_current_rediscover_shelf(conn: sqlite3.Connection) -> dict[str, Any]:
                v.yt_view_count, v.duration_seconds, v.date_published, v.date_added,
                v.personal_view_count, v.date_last_viewed, v.is_watched,
                -- fetch_status is what _video_card.html's badge guard reads. The
-               -- shelf lives 7 days, so a nightly refresh can kill a video
+               -- shelf lives 7 days, so a refresh can kill a video
                -- mid-shelf; omit this and the card silently sees Jinja Undefined
                -- and the app goes on recommending a dead video.
                v.fetch_status,

@@ -4,6 +4,35 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-09
+
+### change: the refresh is a manual command; the launchd template is gone
+
+The scheduled refresh is removed at the user's request. `scripts/com.airchivist.refresh.plist`
+and its test are deleted, and the README's "Scheduling the refresh" steps are replaced by a
+section on running `airchivist-crawler refresh` by hand and redirecting its output to a file.
+The job that had been installed on the development machine was unloaded and its plist and log
+deleted. The plist needed per-machine absolute paths (launchd expands neither `~` nor `PATH`)
+and a log location outside the project, which the user did not want to maintain.
+
+To make one redirect capture a whole run, all refresh output now goes to stdout:
+
+- The CLI's logging writes to stdout (`basicConfig(stream=sys.stdout, force=True)`), not stderr.
+- yt-dlp is given a `logger` that demotes its own printing to DEBUG. It had been writing its
+  `ERROR:` lines straight to stderr, so `refresh > refresh.log` captured only the summary line.
+- `fetch_metadata` and `fetch_channel_metadata` now log one `WARNING` per failed fetch (status,
+  ID or URL, message). This replaces yt-dlp's line, which said the same thing.
+
+- Pro: `airchivist-crawler refresh --db airchivist.db >> refresh.log` records everything a run
+  found, with nothing to install and no machine-specific paths in the repo.
+- Con: the library only stays current if someone runs the command. At 200 videos per run, a
+  3,000-video library needs about 15 runs before every video has been checked once.
+- Con: `ingest` output moves to stdout too, because the logging change applies to the whole CLI.
+  Anything that relied on ingest's per-video errors being on stderr now has to read stdout.
+  yt-dlp's own lines are now hidden unless you pass `--log-level DEBUG`.
+
+---
+
 ## 2026-12-03
 
 ### fix: newly gone videos were filed as generic errors, not deleted

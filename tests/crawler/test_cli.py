@@ -1,3 +1,4 @@
+import logging
 import sqlite3
 import sys
 from pathlib import Path
@@ -10,6 +11,20 @@ from crawler.datastore import Datastore
 from crawler.models import ChannelMetadata, VideoMetadata
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def _restore_root_logging():
+    """`main()` installs a stdout handler on the root logger. Left in place it would
+    outlive this test, bound to a captured stdout that pytest closes, and print
+    "--- Logging error ---" from whichever later test logs something."""
+    root = logging.getLogger()
+    level = root.level
+    yield
+    for handler in [h for h in root.handlers if type(h) is logging.StreamHandler]:
+        root.removeHandler(handler)
+        handler.close()
+    root.setLevel(level)
 
 _GOOD_CHANNEL_META = ChannelMetadata(
     channel_id="UCuAXFkgsw1L7xaCfnd5JJOw",
@@ -384,6 +399,30 @@ class TestRefreshSubcommand:
         monkeypatch.setattr("sys.argv", ["airchivist-crawler", "refresh", "--db", str(db)])
         cli.main()
         assert "refreshed 0 of 0" in capsys.readouterr().out
+
+    def test_refresh_writes_all_its_output_to_stdout(self, tmp_path, monkeypatch, capsys):
+        """So `refresh > refresh.log` captures a whole run: why each video failed, and
+        the summary line."""
+        import yt_dlp
+
+        from crawler.models import Bookmark
+
+        db = tmp_path / "t.db"
+        with Datastore(db) as ds:
+            ds.upsert_video(_GOOD_METADATA, Bookmark(url=_GOOD_METADATA.url, title="T"))
+        mock_ydl = MagicMock()
+        mock_ydl.__enter__.return_value.extract_info.side_effect = yt_dlp.utils.DownloadError(
+            "ERROR: [youtube] dQw4w9WgXcQ: This video is unavailable"
+        )
+        monkeypatch.setattr("crawler.metadata_fetcher.yt_dlp.YoutubeDL", MagicMock(return_value=mock_ydl))
+        monkeypatch.setattr(
+            "sys.argv", ["airchivist-crawler", "refresh", "--db", str(db), "--delay", "0"]
+        )
+        cli.main()
+        captured = capsys.readouterr()
+        assert "dQw4w9WgXcQ: This video is unavailable" in captured.out
+        assert "refreshed 1 of 1 (1 deleted)" in captured.out
+        assert captured.err == ""
 
     def test_refresh_exits_1_when_the_database_is_missing(self, tmp_path, monkeypatch):
         monkeypatch.setattr(

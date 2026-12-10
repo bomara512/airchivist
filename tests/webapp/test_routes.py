@@ -392,7 +392,7 @@ class TestUnavailableBadge:
         assert "status-badge--deleted" in body
 
     def _kill(self, client, video_id="aaaaaaaaaa1"):
-        """Mark an already-stored video dead — exactly what a nightly refresh does."""
+        """Mark an already-stored video dead — exactly what a refresh does."""
         with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
             conn.execute(
                 "UPDATE videos SET fetch_status = 'deleted' WHERE video_id = ?", (video_id,)

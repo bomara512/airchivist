@@ -684,10 +684,10 @@ class TestRefreshVideoDoesNotBlankAbsentFields:
 class TestRefreshDoesNotResurrectRemovedTags:
     """A refresh must never undo the user's own tag curation.
 
-    Before the nightly job existed, `_apply_yt_tags` and `apply_aliases` ran once
-    per video, at ingest. On a timer they would re-add every link the user had
-    deliberately removed through the webapp, roughly every 15 days — silently
-    eroding hand-built editorial state.
+    Before the refresh existed, `_apply_yt_tags` and `apply_aliases` ran once
+    per video, at ingest. On every refresh they would re-add every link the user
+    had deliberately removed through the webapp — silently eroding hand-built
+    editorial state.
     """
 
     def _seed(self, tmp_path):

@@ -202,7 +202,7 @@ Rate limiting: the crawler processes videos sequentially with a configurable `--
 
 ---
 
-## Metadata Refresh (Nightly)
+## Metadata Refresh
 
 **Goal:** keep already-stored videos' YouTube-owned fields (view count,
 title, thumbnail, etc.) from going stale forever, without a second full
@@ -227,11 +227,10 @@ converts yt-dlp's own errors into a `fetch_status` (`private`, `deleted`,
 `run_refresh` catches broad `Exception` around each `fetch` call, logs it,
 tallies it under a `"failed"` key (not a `FetchStatus` member — no *status*
 is written to that video's row), and moves to the next video. This is a
-deliberate trade-off for a job that runs unattended at 3am: a narrower
+deliberate trade-off for a ten-minute run nobody is watching: a narrower
 `except` would be more precise about what it catches, but the failure mode
-of catching too little — one transient error stopping the library being
-maintained at all, discoverable only by reading a log nobody reads — is far
-worse than the failure mode of catching too much.
+of catching too little — one transient error throwing away the rest of the
+run — is far worse than the failure mode of catching too much.
 
 The failed row is not left completely untouched: `run_refresh` calls
 `Datastore.mark_fetch_attempted(video_id)`, which bumps `last_fetched_at`
@@ -252,8 +251,8 @@ video is simply re-examined when its turn comes round again.
 
 The run produces a `RefreshSummary` (`attempted`, `library_total`, `counts`
 keyed by `fetch_status` string values plus `"failed"`, `elapsed_seconds`).
-Its `line()` method is the entire user interface of this feature — for the
-launchd job below, one line in a log file is all anyone will ever see:
+Its `line()` method is printed last, so a run redirected to a file ends with
+one scannable line:
 
 ```
 refreshed 200 of 2958 (196 ok, 3 deleted, 1 private) in 5m12s
@@ -261,30 +260,38 @@ refreshed 200 of 2958 (196 ok, 3 deleted, 1 private) in 5m12s
 
 Elapsed time reads as plain seconds under a minute (`4s`) and as
 zero-padded `MmSSs` at a minute or more (`5m12s`), so both a quick spot
-check and an overnight run render as one glance-able token instead of a
+check and a full run render as one glance-able token instead of a
 raw float.
 
-### Scheduling
+### Output
 
-`scripts/com.airchivist.refresh.plist` is a `launchd` template that runs
-`airchivist-crawler refresh --db <path>` daily at 3am. It is opt-in: the
-file ships with the repo but is never installed or loaded automatically —
-a user copies it to `~/Library/LaunchAgents/`, replaces the two `/REPLACE/`
-placeholders (the absolute path to the installed `airchivist-crawler` and
-to their database) and the log path, then loads it with `launchctl load`.
-`RunAtLoad` is `false` on purpose, so installing the job doesn't
-immediately kick off a multi-minute run. `StandardOutPath` and
-`StandardErrorPath` both point at the same log file, so `RefreshSummary.line()`
-is the entire log — one line per night, no logging framework needed.
+Everything a refresh prints goes to stdout, so `refresh >> refresh.log`
+captures a whole run with one redirect: a `WARNING` line from
+`fetch_metadata` for each video that could not be fetched (its status, its ID
+and yt-dlp's message), any `logger.error` from `run_refresh` for an unexpected
+exception, then the summary line. The CLI's `logging.basicConfig` passes
+`stream=sys.stdout` (and `force=True`, so an existing root handler cannot
+quietly win). Only fatal argument errors, such as a missing `--db` file, still
+go to stderr before the run starts.
 
-Absolute paths are mandatory and non-negotiable: launchd performs no shell
-expansion (`~` is a literal directory name) and a launchd job does not
-inherit an interactive `PATH` (so a bare `airchivist-crawler` is never
-found). Either mistake produces a job that loads without error and simply
-never runs. `tests/scripts/test_refresh_plist.py` parses the plist with
-`plistlib` and asserts every non-flag `ProgramArguments` entry starts with
-`/`, so a regression here is caught by `pytest` rather than by a silent
-missed night.
+yt-dlp is given a `logger` (`_YtDlpLogger` in `metadata_fetcher.py`) that
+demotes everything it would print to DEBUG. Without one, yt-dlp writes its
+`ERROR:` lines straight to stderr, which split a run across two streams, and
+those lines duplicate the message that `fetch_metadata` already returns as
+`fetch_error` and logs itself. `--log-level DEBUG` brings them back.
+
+### Running it: manual only, by decision
+
+The refresh is a command you run when you want the library brought up to
+date. Nothing schedules it. A `launchd` template that ran it at 3am was
+shipped on 2026-09-26 and removed on 2026-12-09 at the user's request: it
+needed per-machine absolute paths (launchd expands neither `~` nor `PATH`)
+and a log location outside the project, and the user preferred a plain
+command whose output they redirect themselves. The trade-off is that the
+library only stays current if someone runs the command: at the default
+200 per run, a 3,000-video library needs about 15 runs for every video to
+be checked once. Don't reintroduce a scheduler (launchd, cron, a webapp
+background thread) without asking first.
 
 ---
 
@@ -578,12 +585,12 @@ Key decisions:
 - `Datastore` class takes `db_path: Path`, calls `init_db()` in `__init__`.
 - `init_db()`: executes `CREATE TABLE IF NOT EXISTS` for all three tables plus an index on `video_id`.
 - `upsert_video(metadata, bookmark)`: uses `INSERT INTO ... ON CONFLICT(video_id) DO UPDATE SET` to update only the crawler-owned columns (`url`, `title`, `description`, `channel_name`, `channel_id`, `yt_view_count`, `duration_seconds`, `thumbnail_url`, `date_published`, `fetch_status`, `fetch_error`, `last_fetched_at`). `date_added`, `personal_view_count`, `date_last_viewed`, `is_watched`, `is_favorite`, `is_hidden`, and `date_hidden` are excluded from the `DO UPDATE SET` clause so they are never overwritten by the crawler — those are the user's own data, not YouTube's. Each of the nine descriptive columns (`url`, `title`, `description`, `channel_name`, `channel_id`, `yt_view_count`, `duration_seconds`, `thumbnail_url`, `date_published`) is assigned via `COALESCE(excluded.col, videos.col)` rather than a bare `excluded.col` — `fetch_metadata`'s failure path returns every descriptive field as `None`, so a bare assignment would let a re-run over a bookmarks file containing a since-deleted video NULL out the record of what that video was; a successful fetch always supplies a value, so the `COALESCE` is a no-op on the happy path. (Behavior change, 2026-09-26: previously a failed re-fetch did erase these columns.) After the upsert, `_apply_yt_tags` iterates over `metadata.yt_categories + metadata.yt_tags`, calling `add_tag` (idempotent) and `tag_video` (idempotent) for each non-empty name.
-- `refresh_video(metadata)`: the nightly-refresh counterpart to `upsert_video`, used for videos already in the library (no `Bookmark` — there's nothing new to record about when it was added). It is a separate method rather than a call into `upsert_video` because the two have opposite obligations on failure, and because it must not touch tags (below). It branches on `metadata.fetch_status`: anything other than `FetchStatus.OK` writes only `fetch_status`, `fetch_error`, and `last_fetched_at`, leaving every descriptive column untouched. A successful fetch (`FetchStatus.OK`) writes the nine descriptive columns and explicitly clears `fetch_error` to `NULL`, so a video that comes back after being marked deleted doesn't keep a stale error message. Like `upsert_video`, it never touches `date_added`, `personal_view_count`, `date_last_viewed`, `is_watched`, `is_favorite`, `is_hidden`, or `date_hidden` — those are the user's own data. A `video_id` with no matching row is a silent no-op (the `UPDATE` simply matches zero rows).
+- `refresh_video(metadata)`: the refresh counterpart to `upsert_video`, used for videos already in the library (no `Bookmark` — there's nothing new to record about when it was added). It is a separate method rather than a call into `upsert_video` because the two have opposite obligations on failure, and because it must not touch tags (below). It branches on `metadata.fetch_status`: anything other than `FetchStatus.OK` writes only `fetch_status`, `fetch_error`, and `last_fetched_at`, leaving every descriptive column untouched. A successful fetch (`FetchStatus.OK`) writes the nine descriptive columns and explicitly clears `fetch_error` to `NULL`, so a video that comes back after being marked deleted doesn't keep a stale error message. Like `upsert_video`, it never touches `date_added`, `personal_view_count`, `date_last_viewed`, `is_watched`, `is_favorite`, `is_hidden`, or `date_hidden` — those are the user's own data. A `video_id` with no matching row is a silent no-op (the `UPDATE` simply matches zero rows).
   - The OK branch splits its columns in two (fixed 2026-09-26; previously it assigned all nine unconditionally). `_COALESCED_COLUMNS` — `url`, `channel_name`, `channel_id`, `yt_view_count`, `duration_seconds`, `thumbnail_url`, `date_published` — go through `COALESCE(?, col)`, because for these "absent" is never meaningful information, so a `None` can only mean the fetch didn't report it. `fetch_status = ok` means `extract_info` did not raise, *not* that every field was populated: `duration_seconds` is `None` for a live stream or scheduled premiere, `yt_view_count` is `None` when the uploader hides counts, and `channel_name` comes from `info.get("uploader")`, which yt-dlp has drifted on across versions and player clients. A blanked `channel_name` is the dangerous case, because the channel `<select>`, `/channels`, group-by-channel and `get_stats` all key on it — the row silently drops out of its channel's filter and count rather than showing as an empty field. `_CLEARABLE_COLUMNS` — `title` and `description` — are assigned through, because those two are exactly the fields a successful fetch can legitimately report as now-empty. So the asymmetry with `upsert_video` narrows to those two fields: `refresh_video` has the fetch's overall status to check first, and `upsert_video` does not.
   - **It deliberately does not apply yt-tags or aliases**, unlike `upsert_video` (fixed 2026-09-26; the original spec called for it and it shipped that way). Tag application is `INSERT OR IGNORE` into `video_tags`, which is idempotent against the database but not against the *user*: the webapp's per-video "remove this tag" action deletes the link, and a re-apply on a ~15-day timer restored every removal — reproduced as `['guitar'] → ['guitar', 'lesson']` after one refresh. Tags belong to ingest, when a video enters the library; picking up genuinely new upstream tags is a separate feature needing its own design (there is deliberately no suppression mechanism).
 - All `datetime` values stored as ISO-8601 strings.
 - Implements `__enter__`/`__exit__` for context manager usage.
-- `get_stale_video_ids(limit)`: the read side of the nightly refresh — the `limit` least-recently-refreshed video IDs, stalest first, ordered by `last_fetched_at ASC`. Never-fetched rows (`last_fetched_at IS NULL`) sort first for free, because SQLite orders `NULL` before any value in an ascending sort — no `NULLS FIRST` needed, and adding it would be redundant with the default. Includes hidden videos and videos already marked `deleted`/`private`: an archived video that gets deleted upstream is exactly the case where keeping the last-known title matters, and a private video can become public again, so nothing is excluded from consideration. A non-positive `limit` returns `[]` before the query runs at all — not defensive boilerplate: SQLite reads `LIMIT -1` as *no limit whatsoever*, so a typo'd or miscomputed negative limit would otherwise refresh the entire library (thousands of videos) in one run instead of nothing.
+- `get_stale_video_ids(limit)`: the read side of the refresh — the `limit` least-recently-refreshed video IDs, stalest first, ordered by `last_fetched_at ASC`. Never-fetched rows (`last_fetched_at IS NULL`) sort first for free, because SQLite orders `NULL` before any value in an ascending sort — no `NULLS FIRST` needed, and adding it would be redundant with the default. Includes hidden videos and videos already marked `deleted`/`private`: an archived video that gets deleted upstream is exactly the case where keeping the last-known title matters, and a private video can become public again, so nothing is excluded from consideration. A non-positive `limit` returns `[]` before the query runs at all — not defensive boilerplate: SQLite reads `LIMIT -1` as *no limit whatsoever*, so a typo'd or miscomputed negative limit would otherwise refresh the entire library (thousands of videos) in one run instead of nothing.
 - `mark_fetch_attempted(video_id)`: writes `last_fetched_at` and deliberately nothing else — not `fetch_status`, not `fetch_error`. Used only by `run_refresh`'s unexpected-exception path, where a bare network or OS error says nothing about the video itself, so the last status that *was* determined must stay put; but `last_fetched_at` is the selection cursor, so it has to move or a repeatably failing video blocks the queue head forever. No-op if the row is absent.
 - `count_videos()`: total row count in `videos`, used as the denominator for the refresh run's summary (e.g. "responded to 40 of 2,959").
 
@@ -629,7 +636,7 @@ File: `crawler/metadata_fetcher.py`
 Key decisions:
 - `fetch_metadata(video_id, delay=1.5)`: constructs canonical URL, calls `YoutubeDL.extract_info()`, maps fields (yt-dlp `view_count` → `yt_view_count`, `categories` → `yt_categories`, `tags` → `yt_tags`). Uses `or []` guard so `None` values from yt-dlp become empty lists. Calls `time.sleep(delay)`.
 - `upload_date` (yt-dlp YYYYMMDD string) → `datetime.strptime(val, '%Y%m%d')`.
-- On `DownloadError`: first strip terminal color codes from the message (yt-dlp colors `ERROR:` only when stderr is a terminal, so a run in a terminal and a run redirected to a file would otherwise store different strings for the same failure), then classify it: "Private video" → `'private'`; "has been removed", "Video unavailable", "This video is unavailable" or "This video is not available" → `'deleted'`; otherwise `'error'`. The cleaned message is what gets stored as `fetch_error`. yt-dlp has used all three "unavailable" wordings over time, and until 2026-12-03 only the first was matched, so newly gone videos were filed as `'error'` and never got the "source is gone" badge. A geo-block ("has not made this video available in your country") deliberately stays `'error'`: the video still exists, so badging it as gone would be wrong. Both `fetch_metadata` and `fetch_channel_metadata` go through the same cleaning and classification.
+- On `DownloadError`: first strip terminal color codes from the message (yt-dlp colors `ERROR:` only when stderr is a terminal, so a run in a terminal and a run redirected to a file would otherwise store different strings for the same failure), then classify it: "Private video" → `'private'`; "has been removed", "Video unavailable", "This video is unavailable" or "This video is not available" → `'deleted'`; otherwise `'error'`. The cleaned message is what gets stored as `fetch_error`, and it is also logged as one `WARNING` (status, video ID or channel URL, message) — the only place a failure is reported, since yt-dlp's own printing is demoted to DEBUG (see Metadata Refresh → Output). yt-dlp has used all three "unavailable" wordings over time, and until 2026-12-03 only the first was matched, so newly gone videos were filed as `'error'` and never got the "source is gone" badge. A geo-block ("has not made this video available in your country") deliberately stays `'error'`: the video still exists, so badging it as gone would be wrong. Both `fetch_metadata` and `fetch_channel_metadata` go through the same cleaning and classification.
 - `fetch_metadata_batch(video_ids, api_key)`: **not implemented — this function does not exist.** It would map `statistics.viewCount` → `yt_view_count` and be active only when `--api-key` is supplied; `--api-key` is currently parsed and ignored.
 
 Run `pytest tests/crawler/test_metadata_fetcher.py` — all pass.

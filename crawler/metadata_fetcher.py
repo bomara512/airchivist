@@ -1,3 +1,4 @@
+import logging
 import re
 import time
 from datetime import datetime
@@ -6,10 +7,30 @@ import yt_dlp
 
 from crawler.models import ChannelMetadata, FetchStatus, VideoMetadata
 
+logger = logging.getLogger(__name__)
+
+
+class _YtDlpLogger:
+    """Demotes everything yt-dlp would print to DEBUG.
+
+    Without a `logger`, yt-dlp writes its "ERROR:" lines straight to stderr, so one
+    run's output is split across two streams. Every error it prints also raises a
+    `DownloadError`, which the fetch functions below log themselves, so nothing is
+    lost at the default level.
+    """
+
+    _log = logging.getLogger(f"{__name__}.yt_dlp")
+
+    def debug(self, msg):
+        self._log.debug(msg)
+
+    info = warning = error = debug
+
+
 _YDL_OPTS = {
     "quiet": True,
-    "no_warnings": True,
     "skip_download": True,
+    "logger": _YtDlpLogger(),
 }
 
 
@@ -69,6 +90,7 @@ def fetch_metadata(video_id: str, delay: float = 1.5) -> VideoMetadata:
     except yt_dlp.utils.DownloadError as exc:
         message = _clean_error_message(str(exc))
         status = _classify_error(message)
+        logger.warning("%s %s: %s", status, video_id, message)
         return VideoMetadata(
             video_id=video_id,
             url=url,
@@ -83,9 +105,9 @@ def fetch_metadata(video_id: str, delay: float = 1.5) -> VideoMetadata:
 # extract_flat avoids iterating individual videos while still returning channel-level metadata
 _CHANNEL_YDL_OPTS = {
     "quiet": True,
-    "no_warnings": True,
     "skip_download": True,
     "extract_flat": True,
+    "logger": _YtDlpLogger(),
 }
 
 
@@ -135,6 +157,7 @@ def fetch_channel_metadata(channel_url: str, delay: float = 1.5) -> ChannelMetad
     except yt_dlp.utils.DownloadError as exc:
         message = _clean_error_message(str(exc))
         status = _classify_error(message)
+        logger.warning("%s %s: %s", status, channel_url, message)
         return ChannelMetadata(
             channel_id="",
             channel_name="",

@@ -54,7 +54,7 @@ class TestRunRefresh:
         assert summary.attempted == 2
 
     def test_an_unexpected_exception_does_not_abort_the_run(self, tmp_path):
-        """Review Focus #2: one bad video must not cost the whole nightly job. The
+        """Review Focus #2: one bad video must not cost the whole run. The
         row is left untouched so the next run retries it."""
         def fake_fetch(video_id, delay=0):
             if video_id == "aaaaaaaaaa2":

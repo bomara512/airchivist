@@ -187,9 +187,14 @@ def main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
 
+    # stdout, so `airchivist-crawler refresh > refresh.log` captures a whole run —
+    # per-video failures and the summary line — with one redirect. `force` replaces
+    # any handler already on the root logger rather than silently keeping it.
     logging.basicConfig(
         level=getattr(logging, args.log_level),
         format="%(levelname)s %(name)s: %(message)s",
+        stream=sys.stdout,
+        force=True,
     )
 
     if args.command == "refresh":
