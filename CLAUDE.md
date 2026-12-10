@@ -246,6 +246,21 @@ some other way, and every prior editor of the README did too.
   (`requirements-dev.txt`, `package.json` devDependencies, an optional
   extras group), the README step for that command must say so explicitly.
 
+## Match third-party error text against real samples, and normalize it first
+
+When code classifies an external tool's error message (yt-dlp especially),
+build the match from the messages actually stored in the database, not from
+memory, and strip formatting before matching or storing.
+
+- On 2026-12-03, `_classify_error` matched only "Video unavailable". yt-dlp had
+  moved on to "This video is unavailable" and "This video is not available", so
+  10 gone videos were filed as generic `error`. The same values had terminal color
+  codes stored in them, because yt-dlp colors its output only in a terminal.
+- Before changing a classifier, run `SELECT fetch_status, fetch_error ... GROUP BY`
+  against a backup copy to see the real wordings, and add a test case for each.
+- Match on the stable fragment ("video ... unavailable / not available"), and add
+  an explicit negative test for any near-miss that must not match (e.g. a geo-block).
+
 ## Check for cross-list conflicts when editing `scripts/seed_demo_db.py`
 
 The hardcoded ID lists (`FAVORITE_VIDEO_IDS`, `WATCH_LATER_VIDEO_IDS`,

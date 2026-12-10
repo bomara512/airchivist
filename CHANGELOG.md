@@ -4,6 +4,37 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-03
+
+### fix: newly gone videos were filed as generic errors, not deleted
+
+The first scheduled refresh run logged four failures, and all four were
+videos YouTube reports as gone. `_classify_error` in `crawler/metadata_fetcher.py`
+only recognized yt-dlp's older wording, "Video unavailable". Current yt-dlp says
+"This video is unavailable" or "This video is not available", neither of which
+contains that phrase, so these videos were stored as `error` and never got the
+"source is gone" badge. Of the 11 `error` rows in the library, 10 were this case.
+The classifier now matches all three wordings. A geo-block message deliberately
+stays `error`, because that video still exists.
+
+The same investigation found terminal color codes stored in 91 `fetch_error`
+values. yt-dlp colors `ERROR:` only when it runs in a terminal, so manual ingests
+captured escape codes and runs redirected to a file did not. Both fetch functions now strip
+them before classifying and storing the message.
+
+A one-off backfill, run after a verified backup, reclassified the 10 existing rows
+and stripped the codes from the 91. It wrote only `fetch_status` and `fetch_error`,
+leaving `last_fetched_at` alone so the refresh rotation is unaffected.
+
+- Pro: the "source is gone" badge and the `deleted` filter now cover every video
+  YouTube reports as gone, not just those first fetched under the old wording.
+- Con: this is still matching English text from a tool that rewords its errors
+  without notice. The next rewording will fail the same way, quietly, as `error`.
+  The refresh's summary line is where that shows up, as a rising `error` count.
+
+
+---
+
 ## 2026-09-26
 
 ### fix: five write paths that were safe once and unsafe on a timer

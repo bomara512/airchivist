@@ -1,3 +1,4 @@
+import re
 import time
 from datetime import datetime
 
@@ -21,11 +22,25 @@ def _parse_upload_date(value: str | None) -> datetime | None:
         return None
 
 
+# yt-dlp colors "ERROR:" when stderr is a terminal, so a run in a terminal and a run
+# redirected to a file would otherwise store different strings for the same failure.
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+# yt-dlp has said all three over time: "Video unavailable", "This video is
+# unavailable", "This video is not available". A geo-block ("has not made this
+# video available in your country") must not match — that video still exists.
+_UNAVAILABLE = re.compile(r"video (is )?(unavailable|not available)")
+
+
+def _clean_error_message(message: str) -> str:
+    return _ANSI_ESCAPE.sub("", message)
+
+
 def _classify_error(message: str) -> FetchStatus:
     lower = message.lower()
     if "private video" in lower:
         return FetchStatus.PRIVATE
-    if "has been removed" in lower or "video unavailable" in lower:
+    if "has been removed" in lower or _UNAVAILABLE.search(lower):
         return FetchStatus.DELETED
     return FetchStatus.ERROR
 
@@ -52,12 +67,13 @@ def fetch_metadata(video_id: str, delay: float = 1.5) -> VideoMetadata:
             fetch_status=FetchStatus.OK,
         )
     except yt_dlp.utils.DownloadError as exc:
-        status = _classify_error(str(exc))
+        message = _clean_error_message(str(exc))
+        status = _classify_error(message)
         return VideoMetadata(
             video_id=video_id,
             url=url,
             fetch_status=status,
-            fetch_error=str(exc),
+            fetch_error=message,
         )
     finally:
         if delay > 0:
@@ -117,13 +133,14 @@ def fetch_channel_metadata(channel_url: str, delay: float = 1.5) -> ChannelMetad
             fetch_status=FetchStatus.OK,
         )
     except yt_dlp.utils.DownloadError as exc:
-        status = _classify_error(str(exc))
+        message = _clean_error_message(str(exc))
+        status = _classify_error(message)
         return ChannelMetadata(
             channel_id="",
             channel_name="",
             channel_url=channel_url,
             fetch_status=status,
-            fetch_error=str(exc),
+            fetch_error=message,
         )
     finally:
         if delay > 0:

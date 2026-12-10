@@ -1,6 +1,8 @@
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from crawler.metadata_fetcher import fetch_channel_metadata, fetch_metadata
 from crawler.models import ChannelMetadata, VideoMetadata
 
@@ -107,6 +109,42 @@ class TestFetchMetadata:
             result = fetch_metadata("dQw4w9WgXcQ", delay=0)
         assert result.fetch_status == "error"
         assert result.title is None
+
+    @pytest.mark.parametrize("message", [
+        "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable",
+        "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This video is no longer available",
+        # yt-dlp's wording as of 2026: neither contains "video unavailable".
+        "ERROR: [youtube] dQw4w9WgXcQ: This video is unavailable",
+        "ERROR: [youtube] dQw4w9WgXcQ: This video is not available",
+    ])
+    def test_every_unavailable_wording_is_deleted(self, message):
+        import yt_dlp
+        error = yt_dlp.utils.DownloadError(message)
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL", return_value=_make_ydl_mock(error=error)):
+            result = fetch_metadata("dQw4w9WgXcQ", delay=0)
+        assert result.fetch_status == "deleted"
+
+    def test_geo_block_is_not_deleted(self):
+        """The video still exists, just not here — badging it as gone would be wrong."""
+        import yt_dlp
+        error = yt_dlp.utils.DownloadError(
+            "ERROR: [youtube] dQw4w9WgXcQ: The uploader has not made this video available in your country"
+        )
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL", return_value=_make_ydl_mock(error=error)):
+            result = fetch_metadata("dQw4w9WgXcQ", delay=0)
+        assert result.fetch_status == "error"
+
+    def test_strips_terminal_color_codes_from_fetch_error(self):
+        """yt-dlp colors "ERROR:" when run from a terminal; the escape codes must not
+        reach the database, and must not change how the message is classified."""
+        import yt_dlp
+        error = yt_dlp.utils.DownloadError(
+            "\x1b[0;31mERROR:\x1b[0m [youtube] dQw4w9WgXcQ: This video is not available"
+        )
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL", return_value=_make_ydl_mock(error=error)):
+            result = fetch_metadata("dQw4w9WgXcQ", delay=0)
+        assert result.fetch_error == "ERROR: [youtube] dQw4w9WgXcQ: This video is not available"
+        assert result.fetch_status == "deleted"
 
     def test_maps_yt_categories(self):
         with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL", return_value=_make_ydl_mock()):
@@ -283,6 +321,14 @@ class TestFetchChannelMetadata:
             result = fetch_channel_metadata(_CHANNEL_URL, delay=0)
         assert result.fetch_status == "error"
         assert result.fetch_error is not None
+
+    def test_strips_terminal_color_codes_from_fetch_error(self):
+        import yt_dlp
+        error = yt_dlp.utils.DownloadError("\x1b[0;31mERROR:\x1b[0m Unable to download webpage")
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL",
+                   return_value=_make_channel_ydl_mock(error=error)):
+            result = fetch_channel_metadata(_CHANNEL_URL, delay=0)
+        assert result.fetch_error == "ERROR: Unable to download webpage"
 
     def test_handles_missing_optional_fields(self):
         sparse = {"channel_id": "UCabc", "channel": "Test",
