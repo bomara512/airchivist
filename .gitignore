@@ -16,3 +16,4 @@ bookmarks*.html*
 .superpowers/
 node_modules/
 refresh*.log
+backfill-handles*.log

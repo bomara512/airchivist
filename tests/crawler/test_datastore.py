@@ -382,33 +382,139 @@ class TestUpsertChannelStub:
         assert row["channel_name"] == "New Name"
 
 
-class TestHasFullChannelRecord:
+class TestChannelHandleSchema:
+    def test_an_older_database_gains_the_handle_column(self, tmp_path):
+        path = tmp_path / "old.db"
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute(
+                "CREATE TABLE channels (channel_id TEXT PRIMARY KEY, channel_name TEXT NOT NULL, "
+                "channel_url TEXT NOT NULL, description TEXT, subscriber_count INTEGER, "
+                "thumbnail_url TEXT, source_url TEXT, fetch_error TEXT, "
+                "fetch_status TEXT NOT NULL DEFAULT 'ok', date_added TEXT NOT NULL DEFAULT (date('now')))"
+            )
+            conn.commit()
+        with Datastore(path) as ds:
+            cols = {r[1] for r in ds._conn.execute("PRAGMA table_info(channels)")}
+        assert "handle" in cols
+
+    def test_upsert_channel_refuses_an_empty_channel_id(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            failed = ChannelMetadata(channel_id="", channel_name="", channel_url="u")
+            assert ds.upsert_channel(failed, source_url="https://www.youtube.com/@x") is False
+            assert ds._conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0] == 0
+
+    def test_upsert_channel_keeps_a_stored_handle(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            ds.upsert_channel(_make_channel_meta(handle="@test"))
+            ds.upsert_channel(_make_channel_meta(handle=None))
+            assert ds._conn.execute("SELECT handle FROM channels").fetchone()[0] == "@test"
+
+    def test_upsert_channel_stores_the_handle_normalized(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            ds.upsert_channel(_make_channel_meta(handle="@RickAstleyYT"))
+            assert ds._conn.execute("SELECT handle FROM channels").fetchone()[0] == "@rickastleyyt"
+
+
+class TestHandlesStayCurrent:
+    def _video(self, handle, status=FetchStatus.OK):
+        return VideoMetadata(video_id="aaaaaaaaaa1", url="u", title="T", channel_id="UCtest123",
+                             channel_handle=handle, fetch_status=status)
+
+    def _seed(self, ds, handle="@oldhandle"):
+        ds.upsert_video(self._video(None), Bookmark(url="u", title="T"))
+        ds.upsert_channel(_make_channel_meta(handle=handle), source_url="https://www.youtube.com/@oldhandle")
+
+    def _handle(self, ds):
+        return ds._conn.execute("SELECT handle FROM channels WHERE channel_id = 'UCtest123'").fetchone()[0]
+
+    def test_refresh_updates_the_channel_handle(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            self._seed(ds)
+            ds.refresh_video(self._video("@NewHandle"))
+            assert self._handle(ds) == "@newhandle"
+
+    def test_refresh_without_a_handle_keeps_the_stored_one(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            self._seed(ds)
+            ds.refresh_video(self._video(None))
+            assert self._handle(ds) == "@oldhandle"
+
+    def test_a_failed_refresh_does_not_touch_the_handle(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            self._seed(ds)
+            ds.refresh_video(self._video("@newhandle", status=FetchStatus.DELETED))
+            assert self._handle(ds) == "@oldhandle"
+
+    def test_refresh_never_creates_a_channel_row(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            ds.upsert_video(self._video(None), Bookmark(url="u", title="T"))
+            ds.refresh_video(self._video("@newhandle"))
+            assert ds._conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0] == 0
+
+    def test_a_channel_stub_stores_the_handle_and_keeps_it(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            ds.upsert_channel_stub("UCstub", "Stub", "https://www.youtube.com/channel/UCstub", "@Stub")
+            ds.upsert_channel_stub("UCstub", "Stub", "https://www.youtube.com/channel/UCstub")
+            assert ds._conn.execute("SELECT handle FROM channels").fetchone()[0] == "@stub"
+
+
+class TestGetBookmarkedChannelIdsWithoutHandle:
+    def test_returns_only_bookmarked_channels_missing_a_handle(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            ds.upsert_channel(_make_channel_meta("UCwant"), source_url="https://www.youtube.com/@want")
+            ds.upsert_channel(_make_channel_meta("UChas", handle="@has"),
+                              source_url="https://www.youtube.com/@has")
+            ds.upsert_channel(_make_channel_meta("UCnotbm"))  # never bookmarked
+            ds.upsert_channel_stub("UCstub", "Stub", "https://www.youtube.com/channel/UCstub")
+            assert ds.get_bookmarked_channel_ids_without_handle() == ["UCwant"]
+            assert ds.get_bookmarked_channel_ids_without_handle(include_with_handle=True) == [
+                "UChas", "UCwant",
+            ]
+
+
+class TestHasFullBookmarkedChannel:
+    """Ingest skips a channel bookmark only when the channel is already bookmarked with
+    a full record. A channel known only from a saved video must be fetched again, so
+    the bookmark's URL is stored and it counts as bookmarked."""
+
     def test_returns_false_when_no_record(self, tmp_path):
         with Datastore(tmp_path / "db.sqlite") as ds:
-            assert ds.has_full_channel_record("https://www.youtube.com/@none") is False
+            assert ds.has_full_bookmarked_channel("https://www.youtube.com/@none") is False
 
     def test_returns_false_for_stub_only(self, tmp_path):
         with Datastore(tmp_path / "db.sqlite") as ds:
             ds.upsert_channel_stub("UC123", "Chan", "https://www.youtube.com/channel/UC123")
-            assert ds.has_full_channel_record("https://www.youtube.com/channel/UC123") is False
+            assert ds.has_full_bookmarked_channel("https://www.youtube.com/channel/UC123") is False
 
-    def test_returns_true_when_full_record_matches_channel_url(self, tmp_path):
+    def test_returns_false_for_a_full_record_that_was_never_bookmarked(self, tmp_path):
         with Datastore(tmp_path / "db.sqlite") as ds:
-            meta = _make_channel_meta()  # has description set
+            meta = _make_channel_meta()  # has description set, as after --backfill-channels
             ds.upsert_channel(meta)
-            assert ds.has_full_channel_record(meta.channel_url) is True
+            assert ds.has_full_bookmarked_channel(meta.channel_url) is False
 
-    def test_returns_true_when_full_record_matches_source_url(self, tmp_path):
+    def test_returns_true_for_a_bookmarked_record_by_channel_url(self, tmp_path):
         with Datastore(tmp_path / "db.sqlite") as ds:
             meta = _make_channel_meta()
             ds.upsert_channel(meta, source_url="https://www.youtube.com/@rickastley")
-            assert ds.has_full_channel_record("https://www.youtube.com/@rickastley") is True
+            assert ds.has_full_bookmarked_channel(meta.channel_url) is True
+
+    def test_returns_true_for_a_bookmarked_record_by_source_url(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            meta = _make_channel_meta()
+            ds.upsert_channel(meta, source_url="https://www.youtube.com/@rickastley")
+            assert ds.has_full_bookmarked_channel("https://www.youtube.com/@rickastley") is True
 
     def test_returns_false_for_unrelated_url(self, tmp_path):
         with Datastore(tmp_path / "db.sqlite") as ds:
             meta = _make_channel_meta()
             ds.upsert_channel(meta, source_url="https://www.youtube.com/@rickastley")
-            assert ds.has_full_channel_record("https://www.youtube.com/@other") is False
+            assert ds.has_full_bookmarked_channel("https://www.youtube.com/@other") is False
+
+    def test_returns_true_by_handle_ignoring_case(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            ds.upsert_channel(_make_channel_meta(handle="@rickastleyyt"),
+                              source_url="https://www.youtube.com/channel/UCtest123")
+            assert ds.has_full_bookmarked_channel("https://www.youtube.com/@RickAstleyYT") is True
 
 
 class TestGetChannelIdsForBackfill:

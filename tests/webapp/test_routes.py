@@ -999,6 +999,25 @@ class TestApiChannelStatus:
         assert resp.status_code == 400
         assert resp.get_json()["status"] == "error"
 
+    def test_accepts_a_bare_legacy_channel_url(self, client):
+        resp = client.get("/api/channel/status?url=https://www.youtube.com/OldStyleName")
+        assert resp.status_code == 200
+        assert resp.get_json()["status"] == "not_found"
+
+    def test_a_channel_known_only_from_a_saved_video_is_not_found(self, client):
+        """Bookmarked only: a channel with a channel_url but no source_url is in the
+        library because one of its videos was saved, not because it was bookmarked."""
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            conn.execute(
+                "INSERT INTO channels (channel_id, channel_name, channel_url, fetch_status) "
+                "VALUES ('UCstub1', 'Stub', 'https://www.youtube.com/channel/UCstub1', 'ok')"
+            )
+            conn.commit()
+        data = client.get(
+            "/api/channel/status?url=https://www.youtube.com/channel/UCstub1"
+        ).get_json()
+        assert data["status"] == "not_found"
+
     def test_cors_header_present(self, client):
         resp = client.get("/api/channel/status?url=https://www.youtube.com/@nobody")
         assert "Access-Control-Allow-Origin" in resp.headers
@@ -1059,6 +1078,59 @@ class TestApiChannelAdd:
     def test_non_channel_url_returns_400(self, client):
         resp = client.post("/api/channel/add", json={"url": "https://example.com/foo"})
         assert resp.status_code == 400
+
+    def test_bookmarks_a_channel_known_only_from_a_saved_video(self, client, monkeypatch):
+        """Before 2026-12-10 this reported "exists" and never set source_url, so a
+        channel first seen through a saved video could not be bookmarked from its
+        channel/UC page."""
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            conn.execute(
+                "INSERT INTO channels (channel_id, channel_name, channel_url, fetch_status) "
+                "VALUES ('UCadd777', 'Added Chan', 'https://www.youtube.com/channel/UCadd777', 'ok')"
+            )
+            conn.commit()
+        monkeypatch.setattr(
+            "crawler.metadata_fetcher.fetch_channel_metadata",
+            lambda url, delay=0: self._fake_meta(),
+        )
+        url = "https://www.youtube.com/channel/UCadd777"
+        assert client.post("/api/channel/add", json={"url": url}).get_json()["status"] == "added"
+        assert client.get("/api/channel/status", query_string={"url": url}).get_json()["status"] == "exists"
+
+    def test_stores_the_canonical_bookmark_url(self, client, monkeypatch):
+        monkeypatch.setattr(
+            "crawler.metadata_fetcher.fetch_channel_metadata",
+            lambda url, delay=0: self._fake_meta(),
+        )
+        client.post("/api/channel/add", json={"url": "https://www.youtube.com/@x/videos?si=1"})
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            stored = conn.execute(
+                "SELECT source_url FROM channels WHERE channel_id = 'UCadd777'"
+            ).fetchone()[0]
+        assert stored == "https://www.youtube.com/@x"
+
+    def test_a_channel_bookmarked_by_channel_id_is_found_by_its_handle(self, client, monkeypatch):
+        """Video pages link to channels by @handle, whatever URL they were bookmarked
+        under, and YouTube's capitalization need not match yt-dlp's."""
+        meta = self._fake_meta()
+        meta.handle = "@addedchan"
+        monkeypatch.setattr(
+            "crawler.metadata_fetcher.fetch_channel_metadata", lambda url, delay=0: meta,
+        )
+        client.post("/api/channel/add", json={"url": "https://www.youtube.com/channel/UCadd777"})
+        data = client.get(
+            "/api/channel/status", query_string={"url": "https://www.youtube.com/@AddedChan"}
+        ).get_json()
+        assert data["status"] == "exists"
+
+    def test_adds_a_channel_by_its_bare_legacy_url(self, client, monkeypatch):
+        monkeypatch.setattr(
+            "crawler.metadata_fetcher.fetch_channel_metadata",
+            lambda url, delay=0: self._fake_meta(),
+        )
+        url = "https://www.youtube.com/OldStyleName"
+        assert client.post("/api/channel/add", json={"url": url}).get_json()["status"] == "added"
+        assert client.get("/api/channel/status", query_string={"url": url}).get_json()["status"] == "exists"
 
     def test_cors_header_present(self, client, monkeypatch):
         monkeypatch.setattr(

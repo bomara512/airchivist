@@ -23,9 +23,9 @@ from webapp.db import (
     get_all_channels,
     get_all_tags,
     get_all_videos,
+    get_bookmarked_channel,
     get_canonical_tags,
     get_channel,
-    get_channel_by_source_url,
     get_channels_page,
     get_llm_suggestions,
     get_stats,
@@ -1599,24 +1599,103 @@ class TestUpsertChannel:
         upsert_channel(db_conn, meta, source_url="https://www.youtube.com/@chanB")
         # Re-upsert with no source_url must not wipe the stored one (COALESCE).
         upsert_channel(db_conn, meta, source_url=None)
-        found = get_channel_by_source_url(db_conn, "https://www.youtube.com/@chanB")
+        found = get_bookmarked_channel(db_conn, "https://www.youtube.com/@chanB")
         assert found is not None
         assert found["channel_id"] == "UCbbb222"
 
 
-class TestGetChannelBySourceUrl:
-    def test_matches_channel_url(self, db_conn):
+class TestUpsertChannelGuards:
+    def test_refuses_an_empty_channel_id(self, db_conn):
+        failed = ChannelMetadata(channel_id="", channel_name="", channel_url="https://www.youtube.com/@x")
+        assert upsert_channel(db_conn, failed, source_url="https://www.youtube.com/@x") is False
+        assert db_conn.execute("SELECT COUNT(*) FROM channels WHERE channel_id = ''").fetchone()[0] == 0
+
+    def test_keeps_a_stored_handle_when_refetched_without_one(self, db_conn):
         meta = ChannelMetadata(
+            channel_id="UCddd444", channel_name="Chan D",
+            channel_url="https://www.youtube.com/channel/UCddd444", handle="@chand",
+        )
+        assert upsert_channel(db_conn, meta) is True
+        meta.handle = None
+        upsert_channel(db_conn, meta)
+        assert get_channel(db_conn, "UCddd444")["handle"] == "@chand"
+
+
+class TestGetBookmarkedChannel:
+    def _meta(self):
+        return ChannelMetadata(
             channel_id="UCccc333", channel_name="Chan C",
             channel_url="https://www.youtube.com/channel/UCccc333",
         )
-        upsert_channel(db_conn, meta, source_url="https://www.youtube.com/@chanC")
-        assert get_channel_by_source_url(
+
+    def test_matches_a_bookmarked_channel_by_its_channel_url(self, db_conn):
+        upsert_channel(db_conn, self._meta(), source_url="https://www.youtube.com/@chanC")
+        assert get_bookmarked_channel(
             db_conn, "https://www.youtube.com/channel/UCccc333"
         )["channel_id"] == "UCccc333"
 
+    def test_matches_a_bookmarked_channel_by_the_url_it_was_bookmarked_under(self, db_conn):
+        upsert_channel(db_conn, self._meta(), source_url="https://www.youtube.com/@chanC")
+        assert get_bookmarked_channel(
+            db_conn, "https://www.youtube.com/@chanC"
+        )["channel_id"] == "UCccc333"
+
+    def test_ignores_a_channel_that_was_never_bookmarked(self, db_conn):
+        """A channel that is only in the library because one of its videos was saved
+        has a channel_url but no source_url. It is not bookmarked."""
+        upsert_channel(db_conn, self._meta(), source_url=None)
+        assert get_bookmarked_channel(
+            db_conn, "https://www.youtube.com/channel/UCccc333"
+        ) is None
+
     def test_returns_none_for_unknown(self, db_conn):
-        assert get_channel_by_source_url(db_conn, "https://www.youtube.com/@nobody") is None
+        assert get_bookmarked_channel(db_conn, "https://www.youtube.com/@nobody") is None
+
+    def _with_handle(self):
+        meta = self._meta()
+        meta.handle = "@oldstylename"
+        return meta
+
+    @pytest.mark.parametrize("url", [
+        "https://www.youtube.com/@OldStyleName",
+        "https://www.youtube.com/@OldStyleName/videos",
+        "https://www.youtube.com/@oldstylename",
+    ])
+    def test_matches_a_bookmarked_channel_by_its_handle_ignoring_case(self, db_conn, url):
+        upsert_channel(db_conn, self._with_handle(), source_url="https://www.youtube.com/OldStyleName")
+        assert get_bookmarked_channel(db_conn, url)["channel_id"] == "UCccc333"
+
+    def test_stores_and_matches_a_non_ascii_handle_from_a_browser_link(self, db_conn):
+        meta = self._meta()
+        meta.handle = "@Ñandú"
+        upsert_channel(db_conn, meta, source_url="https://www.youtube.com/channel/UCccc333")
+        assert get_channel(db_conn, "UCccc333")["handle"] == "@ñandú"
+        assert get_bookmarked_channel(
+            db_conn, "https://www.youtube.com/@%C3%B1and%C3%BA"
+        )["channel_id"] == "UCccc333"
+
+    def test_an_old_handle_address_stops_matching_once_a_new_handle_is_stored(self, db_conn):
+        """A renamed channel releases its old handle, and another channel may claim it.
+        The stored handle, kept current by refresh, decides; the old bookmark address
+        must not."""
+        meta = self._meta()
+        meta.handle = "@newhandle"
+        upsert_channel(db_conn, meta, source_url="https://www.youtube.com/@oldhandle")
+        assert get_bookmarked_channel(db_conn, "https://www.youtube.com/@oldhandle") is None
+        assert get_bookmarked_channel(db_conn, "https://www.youtube.com/@newhandle") is not None
+        assert get_bookmarked_channel(db_conn, "https://www.youtube.com/channel/UCccc333") is not None
+
+    def test_the_bookmark_address_matches_while_no_handle_is_stored(self, db_conn):
+        upsert_channel(db_conn, self._meta(), source_url="https://www.youtube.com/@oldhandle")
+        assert get_bookmarked_channel(db_conn, "https://www.youtube.com/@oldhandle") is not None
+
+    def test_a_legacy_bookmark_address_still_matches_when_a_handle_is_stored(self, db_conn):
+        upsert_channel(db_conn, self._with_handle(), source_url="https://www.youtube.com/OldStyleName")
+        assert get_bookmarked_channel(db_conn, "https://www.youtube.com/OldStyleName") is not None
+
+    def test_a_handle_match_still_requires_a_bookmark(self, db_conn):
+        upsert_channel(db_conn, self._with_handle(), source_url=None)
+        assert get_bookmarked_channel(db_conn, "https://www.youtube.com/@OldStyleName") is None
 
 
 class TestGetChannelsPage:

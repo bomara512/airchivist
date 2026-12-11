@@ -800,6 +800,26 @@ describe('run', () => {
     expect(document.getElementById('btn-add-channel')).toBeTruthy();
   });
 
+  test('a bare legacy channel tab renders the channel state for that channel', async () => {
+    onTab('https://www.youtube.com/OldStyleName/videos');
+    global.fetch = mockFetchRouter([
+      ['/api/channel/status', () => jsonResponse({ status: 'not_found' })],
+    ]);
+    await popup.run();
+    expect(document.getElementById('btn-add-channel')).toBeTruthy();
+    expect(global.fetch).toHaveBeenCalledWith(
+      `${airchivistUrl}/api/channel/status?url=${encodeURIComponent('https://www.youtube.com/OldStyleName')}`
+    );
+  });
+
+  test('a YouTube page that is neither a video nor a channel says so', async () => {
+    onTab('https://www.youtube.com/feed/subscriptions');
+    global.fetch = jest.fn();
+    await popup.run();
+    expect(document.getElementById('root').innerHTML).toContain('Not a YouTube video or channel');
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   test('a non-YouTube tab says so without calling the server', async () => {
     onTab('https://example.com/');
     global.fetch = jest.fn();

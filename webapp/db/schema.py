@@ -70,6 +70,7 @@ def init_webapp_tables(db_path: str) -> None:
             subscriber_count INTEGER,
             thumbnail_url    TEXT,
             source_url       TEXT,
+            handle           TEXT,
             fetch_error      TEXT,
             fetch_status     TEXT NOT NULL DEFAULT 'ok',
             date_added       TEXT NOT NULL DEFAULT (date('now'))
@@ -112,6 +113,7 @@ def init_webapp_tables(db_path: str) -> None:
         ("date_hidden",   "ALTER TABLE videos  ADD COLUMN date_hidden   TEXT"),
         ("is_favorite",   "ALTER TABLE videos  ADD COLUMN is_favorite   BOOLEAN NOT NULL DEFAULT 0"),
         ("source_url",    "ALTER TABLE channels ADD COLUMN source_url   TEXT"),
+        ("handle",        "ALTER TABLE channels ADD COLUMN handle       TEXT"),
     ]:
         try:
             conn.execute(ddl)

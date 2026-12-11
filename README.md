@@ -124,6 +124,27 @@ airchivist-crawler refresh --db airchivist.db >> refresh.log
 A video that fails only because of a network problem is retried the next time its turn
 comes round. Run `airchivist-crawler refresh --help` for all options.
 
+## Fill in channel handles
+
+The browser extension recognizes a bookmarked channel on YouTube by its `@handle`,
+because that is how YouTube links to channels from video pages. A channel bookmark
+records its handle when it is made. For channels bookmarked before that existed, fetch
+the handles once:
+
+```bash
+airchivist-crawler backfill-handles --db airchivist.db >> backfill-handles.log
+```
+
+It fetches each bookmarked channel that has no handle yet, about 11 seconds each at the
+default `--delay`, so roughly 2.5–3 hours for 900 channels. It prints a progress line per
+channel and ends with `filled N of M handles`. A channel that fails is left as it was,
+and is tried again the next time you run it. `--limit N` does only the first N.
+
+Channels rename their handles. `airchivist-crawler refresh` picks up the new handle for any
+channel you have saved videos from. For the rest, run `backfill-handles --all` now and then:
+it re-fetches every bookmarked channel, not only those without a handle. Ctrl-C stops either
+form safely; progress is saved channel by channel.
+
 ## Run the app
 
 ```bash

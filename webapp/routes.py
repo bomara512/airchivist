@@ -1,7 +1,7 @@
 
 from flask import Blueprint, abort, g, jsonify, redirect, render_template, request, url_for
 
-from crawler.models import YT_CHANNEL_RE, FetchStatus, extract_video_id
+from crawler.models import YT_CHANNEL_RE, FetchStatus, canonical_channel_url, extract_video_id
 from webapp import db as _db
 from webapp import llm_tagger as _llm
 from webapp.api import ApiStatus, cors_json, video_api_route
@@ -212,7 +212,7 @@ def api_channel_status():
     if not YT_CHANNEL_RE.search(url):
         return {"status": ApiStatus.ERROR, "error": "Not a YouTube channel URL"}, 400
 
-    existing = _db.get_channel_by_source_url(g.db, url)
+    existing = _db.get_bookmarked_channel(g.db, url)
     if existing:
         return {"status": ApiStatus.EXISTS, "channel_name": existing["channel_name"]}
     return {"status": ApiStatus.NOT_FOUND}
@@ -226,7 +226,7 @@ def api_channel_add():
     if not YT_CHANNEL_RE.search(url):
         return {"status": ApiStatus.ERROR, "error": "Not a YouTube channel URL"}, 400
 
-    existing = _db.get_channel_by_source_url(g.db, url)
+    existing = _db.get_bookmarked_channel(g.db, url)
     if existing:
         return {"status": ApiStatus.EXISTS, "channel_name": existing["channel_name"]}
 
@@ -237,7 +237,7 @@ def api_channel_add():
     if meta.fetch_status != FetchStatus.OK:
         return {"status": ApiStatus.ERROR, "error": meta.fetch_error or "fetch failed"}
 
-    _db.upsert_channel(g.db, meta, source_url=url)
+    _db.upsert_channel(g.db, meta, source_url=canonical_channel_url(url))
     return {"status": ApiStatus.ADDED, "channel_name": meta.channel_name}
 
 

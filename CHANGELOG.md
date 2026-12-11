@@ -6,6 +6,93 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate �
 
 ## 2026-12-10
 
+### fix: find bookmarked channels by their @handle
+
+A code review of the two entries below, run in a separate subagent at the user's
+request, found that the video-page highlight could only ever work for channels
+bookmarked under a plain `@handle` address: 433 of the user's 890. YouTube links to a
+channel by `@handle` from every video page, but the lookup compared exact URLs against
+the channel's `channel/UC…` URL and the address it was bookmarked under. A channel
+bookmarked by `channel/UC…`, `c/`, `user/`, a bare legacy name, or with a `/videos`
+suffix never lit up there. The user had reported exactly this for a channel bookmarked
+from its bare legacy address.
+
+- Channels now have a `handle` column, filled from yt-dlp's `uploader_id` whenever a
+  channel is fetched. A new `airchivist-crawler backfill-handles` command fetches it for
+  every bookmarked channel that lacks one. Run once on the user's library: 887 of 889
+  filled in 2 h 50 min (about 11 s each); the two without are YouTube's auto-generated
+  "Topic" channels, which have no handle.
+- The bookmarked-only lookup also matches `@handle` addresses against the stored handle.
+  Both are percent-decoded and case-folded in Python first: YouTube's links and yt-dlp
+  disagree on capitalization, a browser percent-encodes non-ASCII handles, and SQLite's
+  own case-insensitive comparison only folds ASCII. A check of every bookmark after the
+  backfill caught the last two on a real handle. The rule
+  lives in one function in `crawler/models.py`, used by the webapp and the crawler.
+- Bookmark URLs are stored in canonical form (no `/videos`, no query string).
+- From the same review: neither `upsert_channel` will store a failed fetch (empty channel
+  ID). The earlier guard sat in one caller and missed `--backfill-channels`, whose junk
+  row was making the lookup answer "exists" for an unrelated channel. The video page
+  re-checks if YouTube rebinds the channel link after coloring. The channel pattern now
+  requires a YouTube host and excludes `account_*`-style pages.
+
+- After a second subagent review: handles are kept current. The video refresh writes each
+  refreshed video's channel handle to the channel's row, ingest records it on channel
+  stubs, and `backfill-handles --all` re-fetches every bookmarked channel for those with
+  no saved videos. An old `@` bookmark address no longer matches once a different handle
+  is stored, because a released handle can be claimed by another channel. Four of the
+  user's `@` bookmarks had already been renamed. The extension watches the whole owner
+  block, so it also catches YouTube replacing the channel link rather than editing it.
+
+- Pro: every bookmarked channel can light up on video pages once its handle is filled.
+- Pro: the empty-ID rule now lives where the data is written, so no caller can miss it.
+- Con: matching is still by address. Between a rename and the next refresh of one of the
+  channel's videos (or the next `--all` run), its new `@handle` links don't light up.
+- Con: the backfill is a multi-hour manual job (11 s per channel, not the 3.5 s first
+  estimated), and needs rerunning for any channel whose fetch failed.
+
+### fix: recognize bare legacy channel addresses, and make channel lookups bookmarked-only
+
+Two fixes to how Airchivist decides that an address means a known channel. They
+landed after the video-page highlight below, on the same day.
+
+**Bare legacy channel addresses.** `youtube.com/OldStyleName` is an old-style custom
+channel URL with no `@`, `c/`, `user/` or `channel/` prefix. YouTube still serves them,
+and redirects some `@handles` to them, but `YT_CHANNEL_RE` did not accept them: the
+server rejected them with "Not a YouTube channel URL", the content script never ran on
+those pages, and the popup did not offer to bookmark the channel. Twelve channel
+bookmarks in the user's browser export were in this form and had never been imported.
+The pattern now also accepts a bare top-level name that is not one of YouTube's own
+pages (`watch`, `feed`, `results`, `playlist`, …). Its two JavaScript copies are now
+exact copies of the Python one, checked by a test, instead of being kept in sync by a
+comment. The extension's content script now runs on every `youtube.com` page, since a
+bare name can be any path.
+
+**Bookmarked-only lookups.** The channel lookup matched a channel's `channel/UC…` URL
+whether or not it was bookmarked, and every channel has one, including the ~1,041 that
+are in the library only because one of their videos was saved. So the extension lit up
+never-bookmarked channels on their `channel/UC…` pages, contradicting the "bookmarked
+only" decision recorded in the entry below, and `/api/channel/add` answered "exists" for
+them, so they could not be bookmarked from that page at all. The lookup now requires a
+bookmark (`source_url`). The same rule is applied to ingest, which skipped a channel
+bookmark for any channel with a full record, so a bookmark for such a channel was never
+stored. Both layers share one SQL condition from `crawler/models.py`.
+
+Ingest also no longer stores a failed channel fetch, which had written a junk row keyed
+on an empty channel ID. (As first written, that guard missed `--backfill-channels`; the
+handle-matching entry above moves it into the data layer.)
+
+- Pro: the 12 legacy-address channel bookmarks can now be imported by re-running ingest,
+  and any channel can be bookmarked from its page, whatever form its address takes.
+- Pro: "bookmarked only" is now what the code does, not just what the docs said.
+- Con: the exclusion list is a guess at YouTube's top-level pages. A page missing from
+  it is mistaken for a channel. The cost is small: a "not found" lookup, or a failed
+  "Add channel" attempt in the popup.
+- Con: the content script now loads on every YouTube page, including ones where it does
+  nothing. `run()` returns immediately on those.
+- Con: a channel bookmarked under a legacy name and then viewed via its `@handle` still
+  did not light up, because lookups matched exact URLs. A code review the same day
+  showed that this was the common case, not an edge case: see the entry above.
+
 ### feat: highlight a bookmarked channel's name on the video page
 
 On a YouTube video page, the channel name under the title now turns the same green

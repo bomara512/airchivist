@@ -93,6 +93,16 @@ class TestFetchMetadata:
             result = fetch_metadata("dQw4w9WgXcQ", delay=0)
         assert result.url == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
+    def test_maps_the_channel_handle_from_uploader_id(self):
+        info = {**_GOOD_INFO, "uploader_id": "@RickAstleyYT"}
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL", return_value=_make_ydl_mock(info=info)):
+            assert fetch_metadata("dQw4w9WgXcQ", delay=0).channel_handle == "@RickAstleyYT"
+
+    def test_channel_handle_is_none_unless_uploader_id_is_a_handle(self):
+        info = {**_GOOD_INFO, "uploader_id": "UCuAXFkgsw1L7xaCfnd5JJOw"}
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL", return_value=_make_ydl_mock(info=info)):
+            assert fetch_metadata("dQw4w9WgXcQ", delay=0).channel_handle is None
+
     def test_handles_private_video(self):
         import yt_dlp
         error = yt_dlp.utils.DownloadError("ERROR: Private video")
@@ -264,6 +274,21 @@ class TestFetchChannelMetadata:
                    return_value=_make_channel_ydl_mock()):
             result = fetch_channel_metadata(_CHANNEL_URL, delay=0)
         assert result.channel_id == "UCuAXFkgsw1L7xaCfnd5JJOw"
+
+    def test_maps_the_handle_from_uploader_id(self):
+        info = {**_GOOD_CHANNEL_INFO, "uploader_id": "@oldstylename"}
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL",
+                   return_value=_make_channel_ydl_mock(info=info)):
+            result = fetch_channel_metadata(_CHANNEL_URL, delay=0)
+        assert result.handle == "@oldstylename"
+
+    @pytest.mark.parametrize("uploader_id", [None, "UCuAXFkgsw1L7xaCfnd5JJOw", ""])
+    def test_handle_is_none_unless_uploader_id_is_a_handle(self, uploader_id):
+        info = {**_GOOD_CHANNEL_INFO, "uploader_id": uploader_id}
+        with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL",
+                   return_value=_make_channel_ydl_mock(info=info)):
+            result = fetch_channel_metadata(_CHANNEL_URL, delay=0)
+        assert result.handle is None
 
     def test_maps_channel_name_from_channel_field(self):
         with patch("crawler.metadata_fetcher.yt_dlp.YoutubeDL",

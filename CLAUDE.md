@@ -246,6 +246,49 @@ some other way, and every prior editor of the README did too.
   (`requirements-dev.txt`, `package.json` devDependencies, an optional
   extras group), the README step for that command must say so explicitly.
 
+## Back every cross-language copy with a drift test
+
+When a value has to exist in both Python and the extension's JavaScript (a URL
+pattern, a status string, a list of names), make one copy the source of truth and add
+a test that fails when another copy differs. A "keep in sync" comment is not enough.
+
+- On 2026-12-10, `YT_CHANNEL_RE` existed in `crawler/models.py`, `popup.js` and
+  `content.js`, held together only by comments, one of which named the Python constant
+  wrong. A bare legacy channel address (`youtube.com/OldStyleName`) was missing from all
+  three. `tests/crawler/test_models.py::TestYtChannelReCopiesInSync` now compares the JS
+  literals to the Python pattern.
+- `YT_ID_RE` still has three copies that differ on purpose today; see TODO.md. Give it
+  the same test once the copies are made to agree.
+- Generate a JS copy from the Python one rather than retyping it, so the first version
+  already passes the test.
+
+## Check what the code does before stating a behavior rule as fact
+
+Before telling the user that a feature follows a rule ("bookmarked channels only",
+"never overwrites", "same as the channel page"), read the query or function that
+enforces it. Don't infer it from a column's name or from what the docs say.
+
+- On 2026-12-10, the video-page channel highlight was designed and documented as
+  "bookmarked channels only", reusing the channel page's lookup. That lookup matched
+  any channel by its `channel/UC…` URL, bookmarked or not, so the rule was false on
+  both pages. It was caught the same day while tracing an unrelated bug, after the
+  spec, `plan-extension.md` and the changelog had all asserted it.
+
+## Fold case in Python, not SQLite
+
+SQLite's `COLLATE NOCASE` and `LOWER()` only fold ASCII letters. To compare text
+case-insensitively, store it already normalized (`str.casefold()`, plus
+`urllib.parse.unquote` for anything that came from a URL) and compare it with plain `=`,
+normalizing the input the same way.
+
+- On 2026-12-10 the channel-handle lookup used `COLLATE NOCASE`. A check of every
+  bookmark after the backfill found a handle with a non-ASCII letter that only matched in
+  one capitalization. In a browser it would not have matched at all, because `link.href`
+  percent-encodes it. It is now `normalize_handle` in `crawler/models.py`.
+- The tag subsystem still compares with `LOWER()` in about 20 queries; see TODO.md.
+- Before relying on a case-insensitive comparison, test it with a non-ASCII capital
+  letter, not just `Abc` vs `abc`.
+
 ## Match third-party error text against real samples, and normalize it first
 
 When code classifies an external tool's error message (yt-dlp especially),
@@ -314,6 +357,14 @@ fix it.
   inconsequential ("just a tag name") — the risk is cumulative: many small
   real mentions across a project's history compose into a detailed real
   personal profile.
+- This covers test fixtures, code comments and design docs as much as commit
+  messages. On 2026-12-10 a channel-matching fix used a real channel from the
+  library (the one the user reported) and a real handle found while debugging as
+  examples in 15 files: tests, `crawler/models.py` comments, plans, the changelog
+  and this file. A subagent review caught it before commit. The tell: an example
+  you copied out of a `sqlite3` query or a bookmarks export rather than made up.
+  Invent a substitute before writing it down, and before committing, grep the
+  changed files for the real names you looked at while debugging.
 - **When fixing a leak like this, never describe the fix by re-stating the
   leaked content** — a commit message like "redacted references to X" is
   just a new leak of X. Describe the mechanism instead ("redacted

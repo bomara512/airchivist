@@ -16,8 +16,8 @@ from webapp.db.aliases import (
 from webapp.db.channels import (
     count_channels,
     get_all_channels,
+    get_bookmarked_channel,
     get_channel,
-    get_channel_by_source_url,
     get_channels_page,
     upsert_channel,
 )
@@ -114,7 +114,7 @@ __all__ = [
     "get_tags_for_video", "get_unclassified_tags",
     "get_video_titles_for_tag", "mark_tag_noise", "mark_tags_noise_bulk", "remove_video_tag",
     # channels
-    "get_all_channels", "get_channel", "upsert_channel", "get_channel_by_source_url",
+    "get_all_channels", "get_channel", "upsert_channel", "get_bookmarked_channel",
     "get_channels_page", "count_channels",
     # videos
     "ALLOWED_SORT_COLUMNS", "ALLOWED_SORT_DIRS", "add_to_watch_later", "add_video",

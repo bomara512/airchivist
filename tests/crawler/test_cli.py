@@ -1,6 +1,7 @@
 import logging
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -185,6 +186,51 @@ class TestCliErrorHandling:
 
 
 class TestCliChannelBookmarks:
+    def test_a_video_s_channel_stub_records_the_channel_handle(self, tmp_path):
+        out = tmp_path / "out.db"
+        meta = VideoMetadata(video_id="dQw4w9WgXcQ", url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                             channel_name="Rick", channel_id="UCuAXFkgsw1L7xaCfnd5JJOw",
+                             channel_handle="@RickAstleyYT", fetch_status="ok")
+        _run_main(["-i", str(FIXTURES / "sample_bookmarks.json"), "-o", str(out)],
+                  mock_fetch=MagicMock(return_value=meta))
+        with closing(sqlite3.connect(str(out))) as conn:
+            assert conn.execute(
+                "SELECT handle FROM channels WHERE channel_id = 'UCuAXFkgsw1L7xaCfnd5JJOw'"
+            ).fetchone()[0] == "@rickastleyyt"
+
+    def test_a_channel_bookmark_is_stored_under_its_canonical_url(self, tmp_path):
+        out = tmp_path / "out.db"
+        suffixed = tmp_path / "suffixed.json"
+        suffixed.write_text("""{
+  "guid": "root________", "title": "", "id": 1,
+  "dateAdded": 1600000000000000, "lastModified": 1700000000000000,
+  "type": "text/x-moz-place-container", "root": "placesRoot",
+  "children": [{"guid": "bm1", "title": "C", "id": 2,
+    "dateAdded": 1620000000000000, "lastModified": 1700000000000000,
+    "type": "text/x-moz-place", "typeCode": 1,
+    "uri": "https://www.youtube.com/@rickastley/videos?si=abc"}]
+}""")
+        _run_main(["-i", str(suffixed), "-o", str(out)])
+        with closing(sqlite3.connect(str(out))) as conn:
+            stored = conn.execute("SELECT source_url FROM channels").fetchone()[0]
+        assert stored == "https://www.youtube.com/@rickastley"
+
+    def test_a_failed_channel_fetch_is_not_stored(self, tmp_path):
+        """A failed fetch returns channel_id "". Storing it wrote a junk row keyed on
+        the empty string, which every later failure then overwrote."""
+        out = tmp_path / "out.db"
+        failed = ChannelMetadata(
+            channel_id="", channel_name="",
+            channel_url="https://www.youtube.com/@rickastley",
+            fetch_status="error", fetch_error="ERROR: This channel does not exist.",
+        )
+        _run_main(
+            ["-i", str(FIXTURES / "sample_bookmarks.json"), "-o", str(out)],
+            mock_channel_fetch=MagicMock(return_value=failed),
+        )
+        with closing(sqlite3.connect(str(out))) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM channels WHERE channel_id = ''").fetchone()[0] == 0
+
     def test_channel_bookmark_stored_in_channels_table(self, tmp_path):
         out = tmp_path / "out.db"
         _run_main(["-i", str(FIXTURES / "sample_bookmarks.json"), "-o", str(out)])
@@ -323,6 +369,23 @@ class TestCliBackfillChannels:
         conn.close()
         assert row[0] == "The official Rick Astley channel"
 
+    def test_a_failed_backfill_fetch_is_not_stored(self, tmp_path):
+        """The --backfill-channels loop upserted failed fetches too, writing a row keyed
+        on the empty channel ID."""
+        out = tmp_path / "out.db"
+        with Datastore(out) as ds:
+            ds.upsert_channel_stub("UCstub1", "Stub", "https://www.youtube.com/channel/UCstub1")
+        failed = ChannelMetadata(
+            channel_id="", channel_name="", channel_url="https://www.youtube.com/channel/UCstub1",
+            fetch_status="error", fetch_error="ERROR: gone",
+        )
+        _run_main(
+            ["-i", str(FIXTURES / "sample_bookmarks.json"), "-o", str(out), "--backfill-channels"],
+            mock_channel_fetch=MagicMock(return_value=failed),
+        )
+        with closing(sqlite3.connect(str(out))) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM channels WHERE channel_id = ''").fetchone()[0] == 0
+
     def test_backfill_not_run_without_flag(self, tmp_path):
         out = tmp_path / "out.db"
         video_only_json = tmp_path / "video_only.json"
@@ -440,6 +503,88 @@ class TestRefreshSubcommand:
             pass
         monkeypatch.setattr("sys.argv", ["airchivist-crawler", "refresh", "--db", str(db)])
         cli.main()  # must not raise SystemExit(2) for a missing -i
+
+
+class TestBackfillHandlesSubcommand:
+    def _seed(self, db, *channel_ids):
+        with Datastore(db) as ds:
+            for cid in channel_ids:
+                ds.upsert_channel(
+                    ChannelMetadata(channel_id=cid, channel_name=cid,
+                                    channel_url=f"https://www.youtube.com/channel/{cid}"),
+                    source_url=f"https://www.youtube.com/{cid}",
+                )
+            ds.upsert_channel_stub("UCstub", "Stub", "https://www.youtube.com/channel/UCstub")
+
+    def _meta(self, cid):
+        return ChannelMetadata(channel_id=cid, channel_name=cid,
+                               channel_url=f"https://www.youtube.com/channel/{cid}",
+                               handle=f"@{cid.lower()}")
+
+    def _run(self, monkeypatch, db, fetch, *extra):
+        monkeypatch.setattr("crawler.cli.fetch_channel_metadata", fetch)
+        monkeypatch.setattr("sys.argv", ["airchivist-crawler", "backfill-handles",
+                                         "--db", str(db), "--delay", "0", *extra])
+        cli.main()
+
+    def _stored(self, db):
+        with closing(sqlite3.connect(str(db))) as conn:
+            return dict(conn.execute(
+                "SELECT channel_id, handle || ' ' || source_url FROM channels "
+                "WHERE handle IS NOT NULL"
+            ).fetchall())
+
+    def test_fills_the_handle_of_each_bookmarked_channel(self, tmp_path, monkeypatch, capsys):
+        db = tmp_path / "t.db"
+        self._seed(db, "UCa")
+        fetch = MagicMock(side_effect=lambda url, delay: self._meta(url.rsplit("/", 1)[1]))
+        self._run(monkeypatch, db, fetch)
+        fetch.assert_called_once_with("https://www.youtube.com/channel/UCa", delay=0.0)
+        # The handle is stored and the bookmark's own URL is kept.
+        assert self._stored(db) == {"UCa": "@uca https://www.youtube.com/UCa"}
+        assert "[backfill-handles 1/1] UCa" in capsys.readouterr().out
+
+    def test_continues_past_a_failed_fetch(self, tmp_path, monkeypatch):
+        db = tmp_path / "t.db"
+        self._seed(db, "UCa", "UCb")
+        failed = ChannelMetadata(channel_id="", channel_name="", channel_url="u",
+                                 fetch_status="error", fetch_error="ERROR: gone")
+        fetch = MagicMock(side_effect=lambda url, delay: (
+            failed if url.endswith("UCa") else self._meta("UCb")))
+        self._run(monkeypatch, db, fetch)
+        assert set(self._stored(db)) == {"UCb"}
+
+    def test_honors_limit(self, tmp_path, monkeypatch):
+        db = tmp_path / "t.db"
+        self._seed(db, "UCa", "UCb")
+        fetch = MagicMock(side_effect=lambda url, delay: self._meta(url.rsplit("/", 1)[1]))
+        self._run(monkeypatch, db, fetch, "--limit", "1")
+        assert fetch.call_count == 1
+
+    def test_exits_1_when_the_database_is_missing(self, tmp_path, monkeypatch):
+        with pytest.raises(SystemExit) as exc:
+            self._run(monkeypatch, tmp_path / "nope.db", MagicMock())
+        assert exc.value.code == 1
+
+    def test_all_refetches_channels_that_already_have_a_handle(self, tmp_path, monkeypatch):
+        db = tmp_path / "t.db"
+        self._seed(db, "UCa")
+        fetch = MagicMock(side_effect=lambda url, delay: self._meta(url.rsplit("/", 1)[1]))
+        self._run(monkeypatch, db, fetch)
+        renamed = self._meta("UCa")
+        renamed.handle = "@renamed"
+        fetch = MagicMock(return_value=renamed)
+        self._run(monkeypatch, db, fetch, "--all")
+        fetch.assert_called_once()
+        assert self._stored(db)["UCa"].startswith("@renamed ")
+
+    def test_ctrl_c_stops_cleanly(self, tmp_path, monkeypatch, capsys):
+        db = tmp_path / "t.db"
+        self._seed(db, "UCa")
+        with pytest.raises(SystemExit) as exc:
+            self._run(monkeypatch, db, MagicMock(side_effect=KeyboardInterrupt))
+        assert exc.value.code == 0
+        assert "Interrupted. Progress saved." in capsys.readouterr().err
 
 
 class TestFlagsBeforeTheSubcommand:

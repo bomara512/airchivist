@@ -6,6 +6,7 @@ from pathlib import Path
 from crawler.bookmark_parser import parse
 from crawler.datastore import Datastore
 from crawler.metadata_fetcher import fetch_channel_metadata, fetch_metadata
+from crawler.models import canonical_channel_url
 from crawler.refresh import DEFAULT_LIMIT, run_refresh
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,20 @@ def _build_parser() -> argparse.ArgumentParser:
     # DEFAULT_LIMIT when the flag was given in neither position.
     refresh.add_argument("--limit", type=int, default=argparse.SUPPRESS, metavar="N",
                         help=f"How many of the stalest videos to refresh (default: {DEFAULT_LIMIT})")
+    backfill = subparsers.add_parser(
+        "backfill-handles",
+        help="Fetch the @handle of every bookmarked channel that does not have one yet",
+    )
+    _add_common_args(backfill, sub=True, api_key=False)
+    backfill.add_argument("--db", required=True, type=Path, metavar="FILE",
+                          help="Path to the existing SQLite database")
+    # As with refresh: the top-level `--limit` is the one that always lands on the
+    # namespace (default None, meaning every channel).
+    backfill.add_argument("--limit", type=int, default=argparse.SUPPRESS, metavar="N",
+                          help="Only fetch the first N channels (default: all)")
+    backfill.add_argument("--all", action="store_true",
+                          help="Re-fetch every bookmarked channel, not only those with no "
+                               "handle, to pick up renamed handles")
     return parser
 
 
@@ -136,13 +151,14 @@ def _run_ingest(args) -> None:
                 if metadata.channel_id and metadata.channel_name:
                     channel_url = f"https://www.youtube.com/channel/{metadata.channel_id}"
                     ds.upsert_channel_stub(
-                        metadata.channel_id, metadata.channel_name, channel_url
+                        metadata.channel_id, metadata.channel_name, channel_url,
+                        metadata.channel_handle,
                     )
 
             ch_total = len(channel_bookmarks)
             for i, bookmark in enumerate(channel_bookmarks, 1):
                 print(f"[channel {i}/{ch_total}] {bookmark.url}", flush=True)
-                if not args.force_refresh and ds.has_full_channel_record(bookmark.url):
+                if not args.force_refresh and ds.has_full_bookmarked_channel(bookmark.url):
                     logger.info("Skipping already-fetched channel: %s", bookmark.url)
                     continue
                 try:
@@ -150,7 +166,8 @@ def _run_ingest(args) -> None:
                 except Exception as exc:
                     logger.error("Unexpected error fetching channel %s: %s", bookmark.url, exc)
                     continue
-                ds.upsert_channel(ch_meta, source_url=bookmark.url)
+                # A failed fetch (no channel_id) is refused by upsert_channel itself.
+                ds.upsert_channel(ch_meta, source_url=canonical_channel_url(bookmark.url))
 
             if args.backfill_channels:
                 backfill_ids = ds.get_channel_ids_for_backfill()
@@ -183,6 +200,39 @@ def _run_refresh(args) -> None:
     print(summary.line())
 
 
+def _run_backfill_handles(args) -> None:
+    if not args.db.exists():
+        print(f"Error: database not found: {args.db}", file=sys.stderr)
+        sys.exit(1)
+    filled = 0
+    try:
+        with Datastore(args.db) as ds:
+            channel_ids = ds.get_bookmarked_channel_ids_without_handle(
+                include_with_handle=args.all
+            )
+            if args.limit is not None:
+                channel_ids = channel_ids[: args.limit]
+            total = len(channel_ids)
+            for i, channel_id in enumerate(channel_ids, 1):
+                print(f"[backfill-handles {i}/{total}] {channel_id}", flush=True)
+                try:
+                    meta = fetch_channel_metadata(
+                        f"https://www.youtube.com/channel/{channel_id}", delay=args.delay
+                    )
+                except Exception as exc:
+                    logger.error("Unexpected error fetching channel %s: %s", channel_id, exc)
+                    continue
+                # No source_url: upsert_channel keeps the bookmark's own. A failed fetch
+                # (no channel_id) is refused by upsert_channel and already logged.
+                if ds.upsert_channel(meta) and meta.handle:
+                    filled += 1
+    except KeyboardInterrupt:
+        # Each upsert commits, so nothing is lost; the next run carries on.
+        print("\nInterrupted. Progress saved.", file=sys.stderr)
+        sys.exit(0)
+    print(f"filled {filled} of {total} handles")
+
+
 def main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
@@ -199,6 +249,9 @@ def main() -> None:
 
     if args.command == "refresh":
         _run_refresh(args)
+        return
+    if args.command == "backfill-handles":
+        _run_backfill_handles(args)
         return
     # No subcommand means ingest, so the invocation the README documents —
     # `airchivist-crawler -i bookmarks.json -o airchivist.db` — keeps working.

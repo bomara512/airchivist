@@ -71,15 +71,38 @@ describe('channelUrlFrom', () => {
     ['https://www.youtube.com/channel/UCabc123', 'https://www.youtube.com/channel/UCabc123'],
     ['https://www.youtube.com/c/SomeName', 'https://www.youtube.com/c/SomeName'],
     ['https://www.youtube.com/user/SomeName', 'https://www.youtube.com/user/SomeName'],
+    ['https://www.youtube.com/OldStyleName', 'https://www.youtube.com/OldStyleName'],
   ])('%s → canonical %s', (href, expected) => {
-    const m = /youtube\.com\/(channel\/UC[A-Za-z0-9_-]+|(?:c|user)\/[^/?#]+|@[^/?#]+)/.exec(href);
+    const m = content.YT_CHANNEL_RE.exec(href);
     expect(content.channelUrlFrom(m)).toBe(expected);
   });
 
-  test('strips a trailing path such as /videos', () => {
-    const m = /youtube\.com\/(channel\/UC[A-Za-z0-9_-]+|(?:c|user)\/[^/?#]+|@[^/?#]+)/
-      .exec('https://www.youtube.com/@someone/videos');
-    expect(content.channelUrlFrom(m)).toBe('https://www.youtube.com/@someone');
+  test.each([
+    ['https://www.youtube.com/@someone/videos', 'https://www.youtube.com/@someone'],
+    ['https://www.youtube.com/OldStyleName/videos', 'https://www.youtube.com/OldStyleName'],
+  ])('strips a trailing path: %s → %s', (href, expected) => {
+    expect(content.channelUrlFrom(content.YT_CHANNEL_RE.exec(href))).toBe(expected);
+  });
+});
+
+describe('YT_CHANNEL_RE', () => {
+  test.each([
+    'https://www.youtube.com/',
+    'https://www.youtube.com/feed/subscriptions',
+    'https://www.youtube.com/results?search_query=bread',
+    'https://www.youtube.com/playlist?list=PL123',
+    'https://www.youtube.com/premium',
+  ])('does not mistake %s for a channel', href => {
+    expect(content.YT_CHANNEL_RE.test(href)).toBe(false);
+  });
+});
+
+describe('manifest', () => {
+  test('injects the content script on every youtube.com page', () => {
+    // A bare legacy channel name (youtube.com/OldStyleName) can be any path, so no
+    // narrower match pattern can list them; run() decides what the page is.
+    const manifest = require('../../extension/manifest.json');
+    expect(manifest.content_scripts[0].matches).toEqual(['https://www.youtube.com/*']);
   });
 });
 
@@ -272,6 +295,16 @@ describe('checkCurrentVideoChannel', () => {
     });
   });
 
+  test('handles an owner link in bare legacy form', async () => {
+    setLocation(VIDEO_URL);
+    withOwnerLink(`${YT}/OldStyleName`);
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'not_found' });
+    await content.checkCurrentVideoChannel();
+    expect(global.browser.runtime.sendMessage).toHaveBeenCalledWith({
+      action: 'fetchChannelStatus', url: 'https://www.youtube.com/OldStyleName',
+    });
+  });
+
   test('handles an owner link in channel/UC form', async () => {
     setLocation(VIDEO_URL);
     withOwnerLink(`${YT}/channel/UCabcdefghijklmnopqrstuv`);
@@ -330,6 +363,76 @@ describe('checkCurrentVideoChannel', () => {
     global.browser.runtime.sendMessage.mockRejectedValue(new Error('no connection'));
     await expect(content.checkCurrentVideoChannel()).resolves.toBeUndefined();
     expect(link.style.color).toBe('');
+  });
+
+  // YouTube may rebind the owner link to the new video's channel only after the
+  // check has already colored it for the old one.
+  function channelLookups() {
+    return global.browser.runtime.sendMessage.mock.calls
+      .map(([msg]) => msg)
+      .filter(msg => msg.action === 'fetchChannelStatus')
+      .map(msg => msg.url);
+  }
+
+  test('clears a green name when YouTube switches the link to another channel', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink(`${YT}/@a`);
+    global.browser.runtime.sendMessage
+      .mockResolvedValueOnce({ status: 'exists' })
+      .mockResolvedValueOnce({ status: 'not_found' });
+    await content.checkCurrentVideoChannel();
+    expect(link.style.color).toBe(GREEN);
+    link.setAttribute('href', `${YT}/@b`);
+    await flushPromises();
+    expect(channelLookups()).toEqual([`${YT}/@a`, `${YT}/@b`]);
+    expect(link.style.color).toBe('');
+  });
+
+  test('lights up a bookmarked channel the link switches to late', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink(`${YT}/@a`);
+    global.browser.runtime.sendMessage
+      .mockResolvedValueOnce({ status: 'not_found' })
+      .mockResolvedValueOnce({ status: 'exists' });
+    await content.checkCurrentVideoChannel();
+    link.setAttribute('href', `${YT}/@b`);
+    await flushPromises();
+    expect(link.style.color).toBe(GREEN);
+  });
+
+  test('checks again when YouTube replaces the link element itself', async () => {
+    setLocation(VIDEO_URL);
+    withOwnerLink(`${YT}/@a`);
+    global.browser.runtime.sendMessage
+      .mockResolvedValueOnce({ status: 'not_found' })
+      .mockResolvedValueOnce({ status: 'exists' });
+    await content.checkCurrentVideoChannel();
+    document.querySelector('ytd-channel-name').innerHTML = `<a href="${YT}/@b">Other Channel</a>`;
+    await flushPromises();
+    expect(channelLookups()).toEqual([`${YT}/@a`, `${YT}/@b`]);
+    expect(document.querySelector(content.VIDEO_CHANNEL_LINK_SELECTOR).style.color).toBe(GREEN);
+  });
+
+  test('does not look up again when the link is reset to the same channel', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink(`${YT}/@a`);
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'exists' });
+    await content.checkCurrentVideoChannel();
+    link.setAttribute('href', `${YT}/@a/videos`);
+    await flushPromises();
+    expect(channelLookups()).toEqual([`${YT}/@a`]);
+    expect(link.style.color).toBe(GREEN);
+  });
+
+  test('a later check replaces the earlier watcher rather than adding one', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink(`${YT}/@a`);
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'not_found' });
+    await content.checkCurrentVideoChannel();
+    await content.checkCurrentVideoChannel();
+    link.setAttribute('href', `${YT}/@b`);
+    await flushPromises();
+    expect(channelLookups().filter(url => url === `${YT}/@b`)).toHaveLength(1);
   });
 
   test('does nothing when the page is not a watch page', async () => {
@@ -455,6 +558,23 @@ describe('run', () => {
     expect(global.browser.runtime.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'fetchChannelStatus' })
     );
+  });
+
+  test('on a bare legacy channel page, checks that channel', async () => {
+    setLocation('https://www.youtube.com/OldStyleName');
+    document.body.innerHTML = '<yt-page-header-renderer><h1>OldStyleName</h1></yt-page-header-renderer>';
+    content.run();
+    await flushPromises();
+    expect(global.browser.runtime.sendMessage).toHaveBeenCalledWith({
+      action: 'fetchChannelStatus', url: 'https://www.youtube.com/OldStyleName',
+    });
+  });
+
+  test('on a YouTube page that is neither, does nothing', async () => {
+    setLocation('https://www.youtube.com/feed/subscriptions');
+    content.run();
+    await flushPromises();
+    expect(global.browser.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
   test('on a channel page, checks the channel and not the video', async () => {

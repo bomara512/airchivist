@@ -85,6 +85,7 @@ def fetch_metadata(video_id: str, delay: float = 1.5) -> VideoMetadata:
             date_published=_parse_upload_date(info.get("upload_date")),
             yt_categories=info.get("categories") or [],
             yt_tags=info.get("tags") or [],
+            channel_handle=_handle_from(info),
             fetch_status=FetchStatus.OK,
         )
     except yt_dlp.utils.DownloadError as exc:
@@ -136,6 +137,13 @@ def _pick_channel_thumbnail(info: dict) -> str | None:
     return None
 
 
+def _handle_from(info: dict) -> str | None:
+    """The channel's @handle, from yt-dlp's `uploader_id`. Older channels without a
+    handle report their channel ID there instead, which is not a handle."""
+    uploader_id = info.get("uploader_id")
+    return uploader_id if isinstance(uploader_id, str) and uploader_id.startswith("@") else None
+
+
 def fetch_channel_metadata(channel_url: str, delay: float = 1.5) -> ChannelMetadata:
     try:
         with yt_dlp.YoutubeDL(_CHANNEL_YDL_OPTS) as ydl:
@@ -152,6 +160,7 @@ def fetch_channel_metadata(channel_url: str, delay: float = 1.5) -> ChannelMetad
             description=info.get("description"),
             subscriber_count=info.get("channel_follower_count"),
             thumbnail_url=_pick_channel_thumbnail(info),
+            handle=_handle_from(info),
             fetch_status=FetchStatus.OK,
         )
     except yt_dlp.utils.DownloadError as exc:

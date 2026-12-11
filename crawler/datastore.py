@@ -2,7 +2,15 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
-from crawler.models import Bookmark, ChannelMetadata, FetchStatus, MatchType, VideoMetadata
+from crawler.models import (
+    Bookmark,
+    ChannelMetadata,
+    FetchStatus,
+    MatchType,
+    VideoMetadata,
+    bookmarked_channel_match,
+    normalize_handle,
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS videos (
@@ -49,6 +57,7 @@ CREATE TABLE IF NOT EXISTS channels (
     subscriber_count INTEGER,
     thumbnail_url    TEXT,
     source_url       TEXT,
+    handle           TEXT,
     fetch_error      TEXT,
     fetch_status     TEXT NOT NULL DEFAULT 'ok',
     date_added       TEXT NOT NULL DEFAULT (date('now'))
@@ -118,6 +127,15 @@ class Datastore:
 
     def _init_db(self) -> None:
         self._conn.executescript(_SCHEMA)
+        # CREATE TABLE IF NOT EXISTS leaves an older table as it is, so add the
+        # handle column (2026-12-10) here too: the crawler can open a database the
+        # webapp has not migrated yet. Only this column — webapp/db/schema.py owns the
+        # full migration list, and older columns predate crawler-only use.
+        try:
+            self._conn.execute("ALTER TABLE channels ADD COLUMN handle TEXT")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column name" not in str(exc):
+                raise  # e.g. "database is locked": don't carry on without the column
         self._conn.commit()
 
     def upsert_video(self, metadata: VideoMetadata, bookmark: Bookmark) -> None:
@@ -252,6 +270,14 @@ class Datastore:
             """,
             (*values, metadata.fetch_status, now, metadata.video_id),
         )
+        # Keep the channel's handle current: after a rename the old one is released
+        # and only the stored handle stops a stale bookmark address from matching.
+        # Updates an existing row only; a video's channel row is created at ingest.
+        if metadata.channel_id and metadata.channel_handle:
+            self._conn.execute(
+                "UPDATE channels SET handle = ? WHERE channel_id = ?",
+                (normalize_handle(metadata.channel_handle), metadata.channel_id),
+            )
         self._conn.commit()
 
     def _apply_yt_tags(self, metadata: VideoMetadata) -> None:
@@ -361,13 +387,17 @@ class Datastore:
         ).fetchall()
         return [r["video_id"] for r in rows]
 
-    def upsert_channel(self, meta: ChannelMetadata, source_url: str | None = None) -> None:
+    def upsert_channel(self, meta: ChannelMetadata, source_url: str | None = None) -> bool:
+        """Insert or update the channel row; False, writing nothing, when `meta` has no
+        channel_id (a failed fetch), which would otherwise be stored keyed on ""."""
+        if not meta.channel_id:
+            return False
         self._conn.execute(
             """
             INSERT INTO channels
                 (channel_id, channel_name, channel_url, description,
-                 subscriber_count, thumbnail_url, source_url, fetch_error, fetch_status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 subscriber_count, thumbnail_url, source_url, handle, fetch_error, fetch_status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(channel_id) DO UPDATE SET
                 channel_name     = excluded.channel_name,
                 channel_url      = excluded.channel_url,
@@ -375,27 +405,32 @@ class Datastore:
                 subscriber_count = excluded.subscriber_count,
                 thumbnail_url    = excluded.thumbnail_url,
                 source_url       = COALESCE(excluded.source_url, channels.source_url),
+                handle           = COALESCE(excluded.handle, channels.handle),
                 fetch_error      = excluded.fetch_error,
                 fetch_status     = excluded.fetch_status
             """,
             (
                 meta.channel_id, meta.channel_name, meta.channel_url,
                 meta.description, meta.subscriber_count, meta.thumbnail_url,
-                source_url, meta.fetch_error, meta.fetch_status,
+                source_url, normalize_handle(meta.handle), meta.fetch_error, meta.fetch_status,
             ),
         )
         self._conn.commit()
+        return True
 
-    def upsert_channel_stub(self, channel_id: str, channel_name: str, channel_url: str) -> None:
+    def upsert_channel_stub(
+        self, channel_id: str, channel_name: str, channel_url: str, handle: str | None = None,
+    ) -> None:
         self._conn.execute(
             """
-            INSERT INTO channels (channel_id, channel_name, channel_url, fetch_status)
-            VALUES (?, ?, ?, 'ok')
+            INSERT INTO channels (channel_id, channel_name, channel_url, handle, fetch_status)
+            VALUES (?, ?, ?, ?, 'ok')
             ON CONFLICT(channel_id) DO UPDATE SET
                 channel_name = excluded.channel_name,
-                channel_url  = excluded.channel_url
+                channel_url  = excluded.channel_url,
+                handle       = COALESCE(excluded.handle, channels.handle)
             """,
-            (channel_id, channel_name, channel_url),
+            (channel_id, channel_name, channel_url, normalize_handle(handle)),
         )
         self._conn.commit()
 
@@ -416,14 +451,29 @@ class Datastore:
         ).fetchall()
         return [r[0] for r in rows]
 
-    def has_full_channel_record(self, url: str) -> bool:
+    def get_bookmarked_channel_ids_without_handle(
+        self, include_with_handle: bool = False,
+    ) -> list[str]:
+        """Bookmarked channels with no stored @handle: the work list for
+        `airchivist-crawler backfill-handles`. With `include_with_handle`, every
+        bookmarked channel (`backfill-handles --all`), to catch renames among channels
+        that refresh never sees because none of their videos are saved."""
+        missing = "" if include_with_handle else "AND handle IS NULL "
+        rows = self._conn.execute(
+            "SELECT channel_id FROM channels "
+            f"WHERE source_url IS NOT NULL {missing}AND channel_id != '' "
+            "ORDER BY channel_id"
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def has_full_bookmarked_channel(self, url: str) -> bool:
+        """Whether ingest can skip a channel bookmark for `url`: the channel is already
+        bookmarked and fully fetched. A channel known only from a saved video is fetched
+        again, so that the bookmark's URL is stored and it counts as bookmarked."""
+        where, params = bookmarked_channel_match(url)
         return self._conn.execute(
-            """
-            SELECT 1 FROM channels
-            WHERE (channel_url = ? OR source_url = ?)
-              AND description IS NOT NULL
-            """,
-            (url, url),
+            f"SELECT 1 FROM channels WHERE {where} AND description IS NOT NULL",
+            params,
         ).fetchone() is not None
 
     def close(self) -> None:

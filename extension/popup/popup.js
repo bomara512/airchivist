@@ -1,9 +1,11 @@
 const YT_ID_RE = /(?:v=|youtu\.be\/)([A-Za-z0-9_-]{11})/;
-// Channel-URL detection. Keep in sync with crawler/models.py _YT_CHANNEL_RE.
-const YT_CHANNEL_RE = /youtube\.com\/(channel\/UC[A-Za-z0-9_-]+|(?:c|user)\/[^/?#]+|@[^/?#]+)/;
+// Channel-URL detection: an exact copy of crawler/models.py YT_CHANNEL_RE, which
+// documents it. tests/crawler/test_models.py fails if the two drift apart.
+const YT_CHANNEL_RE = /^https?:\/\/(?:(?:www|m|music)\.)?youtube\.com\/(channel\/UC[A-Za-z0-9_-]+|(?:c|user)\/[^\/?#]+|@[^\/?#]+|(?<!music\.youtube\.com\/)(?!(?:watch|results|feed|feeds|playlist|shorts|embed|live|channel|channels|c|user|premium|music|gaming|kids|ytkids|account|about|signin|login|logout|signup|redirect|attribution_link|hashtag|post|source|upload|new|trending|reporthistory|paid_memberships|playables|podcasts|courses|store|storefront|ads|creators|howyoutubeworks|t|yt|s|v|e|api|youtubei|iframe_api|oembed|get_video_info|subscription_manager|view_play_list|das_captcha|verify_age|supported_browsers|error|browse|index|tv|select_site|originals|movies|jobs|copyright|privacy|terms|live_chat|live_chat_replay|edit|my_videos|dashboard|analytics|comment|share|clip|history|library|you|show|shows|pair|activate|redeem|sports|news|learning|fashion|spotlight|account_[A-Za-z_]*|channel_switcher|watch_videos|create_channel)(?:[\/?#]|$))[A-Za-z0-9_-]+(?=[\/?#]|$))/;
 
 function channelUrlFrom(match) {
-  // match[1] is the canonical path segment (@handle, channel/UC…, c/name, user/name).
+  // match[1] is the canonical path segment (@handle, channel/UC…, c/name, user/name,
+  // or a bare legacy name).
   return `https://www.youtube.com/${match[1]}`;
 }
 const DEFAULT_URL = 'http://localhost:8080';
