@@ -514,19 +514,27 @@ describe('doAddChannel', () => {
     expect(document.getElementById('root').innerHTML).toContain('Tab Title');
   });
 
-  test('treats an already-tracked channel as success', async () => {
+  test('an already-bookmarked channel says so, without a second browser bookmark', async () => {
+    // The server resolved this page to a channel already bookmarked in Airchivist
+    // under another address. Say "Already tracked", as the status check does, so a
+    // click that changes nothing doesn't read like a fresh add.
     global.fetch = mockFetchRouter([
       ['/api/channel/add', () => jsonResponse({ status: 'exists', channel_name: 'Some Channel' })],
     ]);
     await popup.doAddChannel(airchivistUrl, channelUrl, 'Tab Title');
-    expect(document.getElementById('root').innerHTML).toContain('status success');
+    const body = document.getElementById('root').innerHTML;
+    expect(body).toContain('status success');
+    expect(body).toContain('Already tracked: Some Channel');
+    expect(global.browser.bookmarks.create).not.toHaveBeenCalled();
   });
 
-  test('an unreachable server still leaves the browser bookmark created', async () => {
+  test('an unreachable server creates no browser bookmark', async () => {
     global.fetch = jest.fn().mockRejectedValue(new Error('Failed to fetch'));
     await popup.doAddChannel(airchivistUrl, channelUrl, 'Tab Title');
-    expect(global.browser.bookmarks.create).toHaveBeenCalled();
-    expect(document.getElementById('root').innerHTML).toContain('Airchivist');
+    expect(global.browser.bookmarks.create).not.toHaveBeenCalled();
+    const body = document.getElementById('root').innerHTML;
+    expect(body).toContain('status error');
+    expect(body).toContain('Airchivist unreachable');
   });
 
   test('escapes a channel name containing markup', async () => {
@@ -878,23 +886,16 @@ describe('doAddChannel partial failures', () => {
     expect(body).toContain('Added to Airchivist');
   });
 
-  test('Airchivist returned an error, surfaced verbatim', async () => {
+  test('Airchivist returned an error: surfaced verbatim, and no stray browser bookmark', async () => {
+    // e.g. a YouTube page mistaken for a channel address, which yt-dlp rejects.
     global.fetch = mockFetchRouter([
       ['/api/channel/add', () => jsonResponse({ status: 'error', error: 'Not a channel URL' })],
     ]);
     await popup.doAddChannel(airchivistUrl, channelUrl, 'T');
     const body = document.getElementById('root').innerHTML;
-    expect(body).toContain('Not a channel URL');
-    expect(body).toContain('Bookmarked in Firefox');  // the bookmark still worked
-  });
-
-  test('both failed reads as error, not partial', async () => {
-    global.browser.bookmarks.create.mockRejectedValue(new Error('quota reached'));
-    global.fetch = jest.fn().mockRejectedValue(new Error('Failed to fetch'));
-    await popup.doAddChannel(airchivistUrl, channelUrl, 'T');
-    const body = document.getElementById('root').innerHTML;
     expect(body).toContain('status error');
-    expect(body).not.toContain('status partial');
+    expect(body).toContain('Not a channel URL');
+    expect(global.browser.bookmarks.create).not.toHaveBeenCalled();
   });
 });
 

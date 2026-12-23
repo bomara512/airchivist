@@ -4,6 +4,38 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-23
+
+### fix: bookmarking a channel again no longer replaces its address or duplicates its bookmark
+
+Importing the bare-address channel bookmarks on 2026-12-10 replaced the stored bookmark
+address of 6 channels that were already bookmarked under another address, because both
+`upsert_channel` implementations preferred the newer address. The extension had the
+same problem: when its pre-check missed a bookmarked channel (a page address the channel
+was not bookmarked under), "Add channel" replaced the stored address, answered "added",
+and created a second Firefox bookmark.
+
+- Both `upsert_channel`s keep the first bookmark address
+  (`COALESCE(channels.source_url, excluded.source_url)`).
+- `/api/channel/add` answers "exists" when the fetched channel ID is already bookmarked,
+  while still refreshing its details and handle.
+- The popup calls the server first and creates the Firefox bookmark only on "added".
+
+- Pro: an address that works is never replaced, and no duplicate or stray Firefox
+  bookmarks (the latter also ended for YouTube pages mistaken for channels).
+- Con: if Airchivist is unreachable, "Add channel" no longer saves the Firefox bookmark
+  on its own; before, it did, and reported the server failure alongside. Rare in
+  practice: the button only appears after the server has just answered the status check,
+  so it needs the server to stop in between.
+- Con: only one bookmark address is kept per channel, so the address you clicked "Add
+  channel" on still isn't recognized; the popup now says "Already tracked", but offers
+  the button again next time. Storing several addresses per channel is a TODO.
+- Con: the 6 addresses replaced on 2026-12-10 stay as they are. For 5 of them the new
+  (bare) address matches strictly more pages than the old one did; the sixth traded an
+  old `user/` address for its bare one.
+
+---
+
 ## 2026-12-10
 
 ### fix: find bookmarked channels by their @handle

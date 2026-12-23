@@ -237,8 +237,14 @@ def api_channel_add():
     if meta.fetch_status != FetchStatus.OK:
         return {"status": ApiStatus.ERROR, "error": meta.fetch_error or "fetch failed"}
 
+    # The pre-check misses a bookmarked channel when this page's address is a form it
+    # was not bookmarked under; the fetch has now resolved its channel ID. Still
+    # upsert, to refresh its details (and handle); the first bookmark address is kept.
+    known = _db.get_channel(g.db, meta.channel_id)
+    already_bookmarked = bool(known and known["source_url"])
     _db.upsert_channel(g.db, meta, source_url=canonical_channel_url(url))
-    return {"status": ApiStatus.ADDED, "channel_name": meta.channel_name}
+    status = ApiStatus.EXISTS if already_bookmarked else ApiStatus.ADDED
+    return {"status": status, "channel_name": meta.channel_name}
 
 
 @bp.route("/install")

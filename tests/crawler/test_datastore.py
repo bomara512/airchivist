@@ -403,6 +403,13 @@ class TestChannelHandleSchema:
             assert ds.upsert_channel(failed, source_url="https://www.youtube.com/@x") is False
             assert ds._conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0] == 0
 
+    def test_upsert_channel_keeps_the_first_bookmark_address(self, tmp_path):
+        with Datastore(tmp_path / "db.sqlite") as ds:
+            ds.upsert_channel(_make_channel_meta(), source_url="https://www.youtube.com/user/first")
+            ds.upsert_channel(_make_channel_meta(), source_url="https://www.youtube.com/second")
+            assert ds._conn.execute("SELECT source_url FROM channels").fetchone()[0] == \
+                "https://www.youtube.com/user/first"
+
     def test_upsert_channel_keeps_a_stored_handle(self, tmp_path):
         with Datastore(tmp_path / "db.sqlite") as ds:
             ds.upsert_channel(_make_channel_meta(handle="@test"))

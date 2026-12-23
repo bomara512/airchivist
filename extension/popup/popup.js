@@ -61,6 +61,9 @@ async function postJson(url, body) {
   return resp.json();
 }
 
+// The Firefox bookmark and the server add run in parallel on purpose: a video that
+// Airchivist can't fetch (private, deleted, server down) is still worth a browser
+// bookmark. Contrast doAddChannel, which waits for the server's answer.
 async function doAdd(airchivistUrl, tabUrl, tabTitle, alsoWatchLater = false, alsoFavorite = false) {
   const root = document.getElementById('root');
   root.innerHTML = working('Adding…');
@@ -118,32 +121,45 @@ async function doAdd(airchivistUrl, tabUrl, tabTitle, alsoWatchLater = false, al
   root.innerHTML = `<div class="status ${cls}">${lines.map(l => `<div>${l}</div>`).join('')}</div>`;
 }
 
+// The server goes first, and the Firefox bookmark is created only for a newly added
+// channel: an "exists" answer means the channel is already bookmarked in Airchivist
+// under another address, so no second browser bookmark is made; an error usually
+// means the page was not a channel at all, which would otherwise leave a stray one.
 async function doAddChannel(airchivistUrl, channelUrl, tabTitle) {
   const root = document.getElementById('root');
   root.innerHTML = working('Adding channel…');
-  const [bookmarkResult, vtResult] = await Promise.allSettled([
-    getOrCreateFolder().then(id =>
-      browser.bookmarks.create({ title: tabTitle, url: channelUrl, parentId: id })
-    ),
-    postJson(`${airchivistUrl}/api/channel/add`, { url: channelUrl }),
-  ]);
-  const bookmarkOk = bookmarkResult.status === 'fulfilled';
-  const vtData = vtResult.status === 'fulfilled' ? vtResult.value : null;
-  const airchivistOk = vtData && ['added', 'exists'].includes(vtData.status);
-
-  if (bookmarkOk && airchivistOk) {
-    root.innerHTML = `<div class="status success">&#10003; ${esc(vtData.channel_name || tabTitle)}</div>`;
+  const success = name => {
+    root.innerHTML = `<div class="status success">&#10003; ${esc(name || tabTitle)}</div>`;
     setTimeout(() => window.close(), 1500);
+  };
+  let data;
+  try {
+    data = await postJson(`${airchivistUrl}/api/channel/add`, { url: channelUrl });
+  } catch {
+    root.innerHTML = '<div class="status error">&#10007; Airchivist unreachable</div>';
     return;
   }
-  const lines = [];
-  if (bookmarkOk) lines.push('&#10003; Bookmarked in Firefox');
-  else lines.push(`&#10007; Bookmark failed: ${esc(bookmarkResult.reason?.message || 'unknown')}`);
-  if (airchivistOk) lines.push('&#10003; Added to Airchivist');
-  else if (vtResult.status === 'rejected') lines.push('&#10007; Airchivist unreachable');
-  else lines.push(`&#10007; Airchivist: ${esc(vtData?.error || 'unknown error')}`);
-  const cls = (bookmarkOk || airchivistOk) ? 'partial' : 'error';
-  root.innerHTML = `<div class="status ${cls}">${lines.map(l => `<div>${l}</div>`).join('')}</div>`;
+  if (data.status === 'exists') {
+    // Same wording as the status check. This page's address is still not stored (the
+    // first bookmark address is kept), so the popup will offer "Add channel" here
+    // again; saying "Already tracked" keeps that from reading like a failed add.
+    root.innerHTML = `<div class="status success">&#10003; Already tracked: ${esc(data.channel_name || tabTitle)}</div>`;
+    return;
+  }
+  if (data.status !== 'added') {
+    root.innerHTML = `<div class="status error">&#10007; Airchivist: ${esc(data.error || 'unknown error')}</div>`;
+    return;
+  }
+  try {
+    const folderId = await getOrCreateFolder();
+    await browser.bookmarks.create({ title: tabTitle, url: channelUrl, parentId: folderId });
+  } catch (err) {
+    root.innerHTML = '<div class="status partial">'
+      + `<div>&#10007; Bookmark failed: ${esc(err?.message || 'unknown')}</div>`
+      + '<div>&#10003; Added to Airchivist</div></div>';
+    return;
+  }
+  success(data.channel_name);
 }
 
 async function doHide(airchivistUrl, tabUrl, alsoUnbookmark) {

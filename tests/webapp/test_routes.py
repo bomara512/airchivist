@@ -1123,6 +1123,20 @@ class TestApiChannelAdd:
         ).get_json()
         assert data["status"] == "exists"
 
+    def test_an_already_bookmarked_channel_under_another_address_reports_exists(self, client, monkeypatch):
+        """The pre-check can miss a bookmarked channel when the page's address is one it
+        was not bookmarked under. The fetch resolves the same channel ID: answer
+        "exists", keep the original bookmark address, still refresh its details."""
+        meta = self._fake_meta()
+        monkeypatch.setattr("crawler.metadata_fetcher.fetch_channel_metadata", lambda url, delay=0: meta)
+        client.post("/api/channel/add", json={"url": "https://www.youtube.com/user/addedchan"})
+        meta.handle = "@addedchan"
+        data = client.post("/api/channel/add", json={"url": "https://www.youtube.com/c/AddedChan"}).get_json()
+        assert data == {"status": "exists", "channel_name": "Added Chan"}
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            row = conn.execute("SELECT source_url, handle FROM channels WHERE channel_id = 'UCadd777'").fetchone()
+        assert row == ("https://www.youtube.com/user/addedchan", "@addedchan")
+
     def test_adds_a_channel_by_its_bare_legacy_url(self, client, monkeypatch):
         monkeypatch.setattr(
             "crawler.metadata_fetcher.fetch_channel_metadata",

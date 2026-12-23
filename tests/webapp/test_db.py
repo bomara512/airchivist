@@ -1604,6 +1604,22 @@ class TestUpsertChannel:
         assert found["channel_id"] == "UCbbb222"
 
 
+class TestUpsertChannelKeepsTheFirstBookmarkAddress:
+    def test_a_later_bookmark_address_does_not_replace_the_first(self, db_conn):
+        meta = ChannelMetadata(channel_id="UCeee555", channel_name="E",
+                               channel_url="https://www.youtube.com/channel/UCeee555")
+        upsert_channel(db_conn, meta, source_url="https://www.youtube.com/user/first")
+        upsert_channel(db_conn, meta, source_url="https://www.youtube.com/second")
+        assert get_channel(db_conn, "UCeee555")["source_url"] == "https://www.youtube.com/user/first"
+
+    def test_the_first_bookmark_sets_it(self, db_conn):
+        meta = ChannelMetadata(channel_id="UCeee555", channel_name="E",
+                               channel_url="https://www.youtube.com/channel/UCeee555")
+        upsert_channel(db_conn, meta)
+        upsert_channel(db_conn, meta, source_url="https://www.youtube.com/@first")
+        assert get_channel(db_conn, "UCeee555")["source_url"] == "https://www.youtube.com/@first"
+
+
 class TestUpsertChannelGuards:
     def test_refuses_an_empty_channel_id(self, db_conn):
         failed = ChannelMetadata(channel_id="", channel_name="", channel_url="https://www.youtube.com/@x")

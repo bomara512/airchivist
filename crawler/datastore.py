@@ -404,7 +404,9 @@ class Datastore:
                 description      = excluded.description,
                 subscriber_count = excluded.subscriber_count,
                 thumbnail_url    = excluded.thumbnail_url,
-                source_url       = COALESCE(excluded.source_url, channels.source_url),
+                -- The first bookmark address is kept: a later one (another form of the
+                -- same channel's URL) would replace an address that still works.
+                source_url       = COALESCE(channels.source_url, excluded.source_url),
                 handle           = COALESCE(excluded.handle, channels.handle),
                 fetch_error      = excluded.fetch_error,
                 fetch_status     = excluded.fetch_status

@@ -274,6 +274,20 @@ enforces it. Don't infer it from a column's name or from what the docs say.
   both pages. It was caught the same day while tracing an unrelated bug, after the
   spec, `plan-extension.md` and the changelog had all asserted it.
 
+## Don't run a side effect in parallel with the call that decides whether it should happen
+
+If one step's answer decides whether another should happen at all (create a Firefox
+bookmark only if the server added the item; write only if a lookup missed), run them in
+order. Running both through `Promise.allSettled` and reporting a "partial" result leaves
+an orphan whenever the deciding step says no.
+
+- On 2026-12-23 the popup's "Add channel" created the Firefox bookmark in parallel with
+  `/api/channel/add`, so an already-bookmarked channel got a second bookmark and a page
+  mistaken for a channel got a stray one. It now waits for "added".
+- The video Add button (`doAdd`) still runs both in parallel, deliberately: a video that
+  Airchivist can't fetch is still worth a browser bookmark. Decide this per action, and
+  say which it is in a comment.
+
 ## Fold case in Python, not SQLite
 
 SQLite's `COLLATE NOCASE` and `LOWER()` only fold ASCII letters. To compare text
