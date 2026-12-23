@@ -451,3 +451,13 @@ to editing files.
 - Only skip this when the user explicitly asks for a quick/direct change
   (e.g. "just do X, skip the process") or the task is too small to have a
   failing-test step (pure docs/config/changelog edits).
+
+## Agent skills
+
+### Issue tracker
+
+Issues are the items in `TODO.md` at the repo root, not GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created when first needed. See `docs/agents/domain.md`.
