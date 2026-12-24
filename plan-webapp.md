@@ -31,6 +31,8 @@ airchivist/
 │   ├── app.py                  # Flask application factory
 │   ├── cli.py                  # Entry point: parses --db arg, calls create_app()
 │   ├── db/                     # SQLite query and write functions, split by domain
+│   ├── routes.py               # Library, channels, queue and extension API routes
+│   ├── tag_routes.py           # The tag page and card-menu routes (blueprint `tags`)
 │   ├── filters.py              # Jinja2 template filters + user-facing label strings
 │   ├── timeutil.py             # as_utc() — shared by filters.py and db/videos.py
 │   └── templates/
@@ -38,10 +40,13 @@ airchivist/
 │       ├── index.html          # Main bookmarks table/card view
 │       ├── _video_row.html     # Partial: single table row (HTMX swap)
 │       ├── _video_grid.html    # Partial: card grid view (HTMX swap)
-│       ├── _tag_modal.html     # Partial: tag management dialog
+│       ├── tags.html           # Shell of the tag page; tags.js draws it
 │       └── error.html          # Error page (DB not found, etc.)
 │   └── static/
 │       ├── style.css
+│       ├── tags.js             # The tag page
+│       ├── card-menus.js       # Right-click menus on video cards
+│       ├── tag-shared.js       # Escaping, requests and the Tag picker, used by both
 │       └── htmx.min.js         # Vendored (no CDN dependency for local use)
 ├── tests/
 │   └── webapp/
@@ -62,19 +67,20 @@ airchivist/
 |---|---|
 | `__init__.py` | Re-exports public API from all submodules |
 | `videos.py` | Video CRUD, filtering, pagination, stats |
-| `tags.py` | Tag management, canonical tags, noise, aliases |
+| `tags.py` | Tags and YouTube tags: create, delete, merge, hand edits, lookups |
+| `tag_actions.py` | Every change the tag page makes, each with its undo |
+| `tag_page.py` | What the tag page and card menus read |
+| `tag_suggestions.py` | The AI's stored answers |
+| `errors.py` | `TagActionError`, whose message is shown to the user |
 | `groups.py` | Tag group CRUD and membership |
-| `aliases.py` | Includes (`tag_aliases` rows): add, edit, delete |
+| `aliases.py` | Includes (`tag_aliases` rows): add, find |
 | `tag_migration.py` | One-off conversion to computed Tags and the overlap review; run only by the CLI |
-| `suggestions.py` | LLM suggestion storage and retrieval |
 | `channels.py` | Channel CRUD and lookup |
 | `schema.py` | `init_webapp_tables` (creates/migrates all tables) |
 
-No route issues SQL directly: `webapp/routes.py` contains zero `g.db.execute(...)`
+No route issues SQL directly: `webapp/routes.py` and `webapp/tag_routes.py` contain zero `g.db.execute(...)`
 calls, so every statement in the webapp lives in one of the submodules above.
-This is an invariant worth keeping — the last holdout was the tag-removal route,
-which looked up a tag id inline until `get_tag_id_by_name` was added to
-`tags.py`.
+This is an invariant worth keeping.
 
 Three module-private helpers in `webapp/db/videos.py` carry what its queries
 repeat: `_video_pk(conn, video_id)` resolves a YouTube ID to the `videos.id`
@@ -103,7 +109,7 @@ def get_all_channels(conn) -> list[dict]             # all channels from channel
 
 def get_channel(conn, channel_id: str) -> dict | None # single channel by channel_id
 
-def get_canonical_tags_for_filter(conn) -> list[str] # canonical tag names that have ≥1 video, for the filter dropdown
+def get_tag_names(conn) -> list[str]           # every Tag, for the card menu's picker
 
 def get_all_tags(conn) -> list[dict]           # id, name, video_count
 
@@ -116,8 +122,6 @@ def record_visit(conn, video_id: str) -> None  # increments personal_view_count,
 def set_watched(conn, video_id: str, value: bool) -> None  # sets is_watched only; never touches personal_view_count
 
 def create_tag(conn, name: str) -> int
-
-def get_tag_id_by_name(conn, name: str) -> int | None   # exact match, not prefix/contains
 
 def delete_tag(conn, tag_id: int) -> None           # stops it being a Tag; never deletes the row, which is also a YouTube tag
 
@@ -289,29 +293,29 @@ This is transparent to the user — the click feels like a direct link — while
 
 ### How It Works
 
-1. **Tag definitions**: A tag has a name (e.g., "guitar tutorials") and a canonical/alias relationship to other tag names. Tags are stored in the `tags` table shared with the crawler.
+1. **Tag definitions**: A tag has a name (e.g., "guitar tutorials") and a list of YouTube tags it includes. Tags are stored in the `tags` table shared with the crawler.
 
-2. **Matching by name**: `_build_where`'s `search` clause matches a term against `tags.name` (alongside title and description) with a word-prefix regex, so a tag's name makes every video carrying it findable. Two earlier attempts at a richer keyword layer are both gone: a standalone `keyword_matcher` module that *grouped* videos by keyword (deleted 2026-09-24, no callers, superseded by aliases + LLM suggestions), and a `tag_keywords` table that fed *search* (deleted 2026-09-25 — its editing UI had been removed, leaving no way to write a row, so the search join could never match). Aliases now carry the "several spellings mean one tag" job those were reaching for.
+2. **Matching by name**: `_build_where`'s `search` clause matches a term against `tags.name` (alongside title and description) with a word-prefix regex, so a tag's name makes every video carrying it findable. Two earlier attempts at a richer keyword layer are both gone: a standalone `keyword_matcher` module that *grouped* videos by keyword (deleted 2026-09-24, no callers, superseded by includes + LLM suggestions), and a `tag_keywords` table that fed *search* (deleted 2026-09-25 — its editing UI had been removed, leaving no way to write a row, so the search join could never match). Includes now carry the "several spellings mean one tag" job those were reaching for.
 
 ### How a video's Tags are worked out
 
-Vocabulary: `GLOSSARY.md`. Decision: `docs/adr/0001-compute-video-tags.md`. The code, schema and today's page still say canonical (Tag), alias (include), noise (Ignored) and raw or unclassified (YouTube tag, Unsorted); the UI wording changes in stage 2 of the tag redesign.
+Vocabulary: `GLOSSARY.md`. Decision: `docs/adr/0001-compute-video-tags.md`. The UI uses these words. The older code and schema still say canonical (Tag), alias (include), noise (Ignored) and raw or unclassified (YouTube tag, Unsorted).
 
 A video's Tags are computed, not stored: the Tags that include any of its YouTube tags, plus those added by hand, minus those removed by hand. `crawler/tag_model.py` holds the one definition, the `video_tag_computed` view. **Read a video's Tags from that view, never from `video_tags`**, which holds YouTube tags only.
 
-- `video_tag_includes` (the view beneath it) has a row per YouTube tag that gives a video a Tag. `via_tag_id` names that YouTube tag, so the UI can say why a Tag is there. Filter on `tag_id_fk` or `video_id_fk` directly, not on a joined name, or SQLite works out the whole library first.
+- `video_tag_includes` (the view beneath it) has a row for each YouTube tag that puts a Tag on a video. `via_tag_id` names that YouTube tag, so the UI can say why a Tag is there. Filter on `tag_id_fk` or `video_id_fk` directly, not on a joined name, or SQLite works out the whole library first.
 - A Tag and the YouTube tag of the same name share one `tags` row, so a Tag always includes its own name. For the same reason, nothing may delete a `tags` row to delete a Tag (`delete_tag`, `merge_tags`).
 - `video_tag_edits` holds hand edits. They win over includes whenever either was made. `add_video_tag` / `remove_video_tag` store one only when it overrules the includes, so undoing an edit leaves nothing behind.
 - There is no apply step: adding, editing or deleting an include changes every affected video at once. The "Re-apply all rules" button and `/tags/retroactive` were removed 2026-12-23.
 - `ensure_tag_model` replaces a view whose stored SQL differs from the code's, so a change to a view reaches existing databases. It runs last in `init_webapp_tables`: SQLite refuses to rename a column while a view names one that doesn't exist yet.
 - Cost, on a copy of the user's library (3,046 videos, 5,443 includes): the main page went from about 30 ms to 100 ms, and search from 175 ms to 310 ms. Accepted for a local app. The three match types are separate branches of the view because one OR'd join made it four times slower.
-- 181 YouTube tags are included by two Tags, because some includes were saved with capitals. Both Tags still apply; choosing is left to stage 2. `insert_alias` no longer allows new ones.
+- Some YouTube tags are included by two Tags, because some includes were saved with capitals. Both Tags still apply until the user settles them on the tag page ("In two Tags"). `insert_alias` no longer allows new ones.
 
 ### Tag Management UI Flow
 
-- **Define tags**: `/tags` page lets the user promote a tag name to canonical and attach alias patterns to it.
+- **Sort and define Tags**: the tag page; see "Tag page" below.
 - **Grouped views**: the main list's `?group=channel` and `?group=tag` partition the current page in Python (see "Main View" above). Tag grouping keys off each video's canonical tags, not keyword matching; videos with no canonical tag land in an "Untagged" group.
-- **Manual tagging**: POST `/videos/<video_id>/tags/add` with form field `tag_name` (creates the canonical tag if needed; recorded as a hand edit); POST `/videos/<video_id>/tags/remove` with `tag_name`.
+- **Tags on one video**: right-click a card; see "Card menus" below.
 
 ### Removed: `tag_keywords`
 
@@ -374,19 +378,12 @@ def create_app(db_path: str) -> Flask:
 
 ## Routes
 
-All routes are defined in `webapp/routes.py` and registered as a blueprint named `bp`.
+Routes are defined in `webapp/routes.py` (blueprint `bp`, below) and `webapp/tag_routes.py` (blueprint `tags`, listed under "Tag page"). The latter answers everything about Tags, including the card menus.
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/` | Main view: card grid with filter controls; returns `_video_container.html` partial when `HX-Request` header is present |
 | GET | `/visit/<video_id>` | Record a view, redirect to YouTube URL |
-| GET/POST | `/tags` | Canonical tags admin: create canonical, view/manage aliases, unclassified tag pool, LLM suggestions |
-| POST | `/tags/<tag_id>/alias` | Add an include to a Tag; takes effect on every video at once |
-| POST | `/tags/<tag_id>/alias/<alias_id>/delete` | Delete an alias rule |
-| POST | `/tags/<tag_id>/alias/<alias_id>/edit` | Update an include's pattern/match_type; takes effect at once |
-| POST | `/tags/suggest/confirm` | Accept an LLM suggestion group: create the canonical and add its aliases |
-| POST | `/tags/llm/suggest` | Trigger LLM suggestion generation |
-| POST | `/tags/llm/suggest/<id>/dismiss` | Dismiss a single LLM suggestion card |
 | POST | `/videos/<id>/mark-watched` | Calls `record_visit` without redirecting; 404 if video not found; returns 204 |
 | POST | `/videos/<id>/watched` | Toggles `videos.is_watched` via `set_watched`; 404 if video not found; returns `{"is_watched": bool}` |
 | POST | `/videos/<id>/favorite` | Toggles `videos.is_favorite` via `set_favorite`; 404 if video not found; returns `{"is_favorite": bool}` |
@@ -394,7 +391,6 @@ All routes are defined in `webapp/routes.py` and registered as a blueprint named
 | POST | `/videos/<id>/hide` | Soft-delete: set `is_hidden = 1`; 404 if video not found; returns 204 (used by right-click JS and extension) |
 | POST | `/videos/<id>/unhide` | Restore hidden video; 404 if video not found; redirects to `/hidden` |
 | POST | `/videos/<id>/delete` | Hard delete; `video_tags` rows cascade; 404 if video not found; redirects to `/hidden` |
-| POST | `/videos/<id>/tags/add` | form `tag_name`; creates or promotes a canonical tag and attaches it to the video; 400 if blank, 404 if video not found; returns rendered tag-pills HTML |
 | GET | `/hidden` | Hidden videos management page — Restore and Delete permanently per card |
 | GET | `/api/status` | CORS. `?url=<yt_url>` → `{status: not_found\|exists\|hidden, video_id, title}` |
 | POST | `/api/hide` | CORS. `{url}` → hides by URL → `{status: "hidden", title}` |
@@ -408,46 +404,53 @@ All routes are defined in `webapp/routes.py` and registered as a blueprint named
 aborts with 404 when the ID names no row, and the check runs before any write.
 `hide`, `unhide`, and `delete` silently succeeded until 2026-09-25, so a stale
 button posting an already-deleted ID looked like it worked. The guard is
-repeated inline in each route rather than extracted into a decorator: `tags/add`
-must return 400 for a blank `tag_name` *before* it looks the video up, so a
-decorator could not cover every route, and one covering six of seven would read
-as a guarantee it doesn't make.
+repeated inline in each route. The tag routes make the same check.
 
 ### Tag Groups
 
 A display-only organizational layer stored in `tag_groups` (id, name, sort_order) and `tag_group_members` (group_id, canonical_tag_id). Groups have no effect on video-tag associations or filtering logic — they control only how the canonical tag `<select>` is rendered on the main page.
 
-`get_canonical_tags_for_filter_grouped(conn)` replaces `get_canonical_tags_for_filter` in the index route. It returns `[{name, tags}]` where the last entry has `name=None` for ungrouped canonicals. The index template renders `<optgroup label="…">` for named groups and flat `<option>` elements for the ungrouped tail.
+`get_canonical_tags_for_filter_grouped(conn)` feeds the index route. It returns `[{name, tags}]` where the last entry has `name=None` for ungrouped canonicals. The index template renders `<optgroup label="…">` for named groups and flat `<option>` elements for the ungrouped tail.
 
-Group management routes (all redirect to `/tags`):
-- `POST /tags/groups` — create group
-- `POST /tags/groups/<id>/delete` — delete group (cascades to members)
-- `POST /tags/groups/<id>/members` — add canonical to group by `canonical_tag_id`
-- `POST /tags/groups/<id>/members/<tag_id>/delete` — remove canonical from group
+Groups are made, renamed and deleted on the tag page, and a Tag is in one group at most.
 
-### Tags Admin Page (`tags.html`)
+### Tag page
 
-**Canonical tag cards** — each card shows the canonical name, video count, and all alias rules rendered as pills. Alias pills use a right-click context menu (vanilla JS, single shared `<div id="alias-context-menu">`) with two actions:
+Spec: `docs/superpowers/specs/2026-12-24-tag-page-design.md`. One screen, chosen from three clickable prototypes (branch `prototype/tag-page`): where to look on the left (Unsorted, Ignored, Tags by group), a list of YouTube tags in the middle, the detail on the right. `tags.html` is a shell holding the first screen's data; `tags.js` draws everything.
 
-- **Edit** — replaces the pill inline with an `<input>` + match-type `<select>` + Save/Cancel. Save POSTs to `/tags/<tag_id>/alias/<alias_id>/edit`; page reloads and returns to the top of the canonical list. Cancel restores the pill without a request.
-- **Delete** — submits a hidden form POST to `/tags/<tag_id>/alias/<alias_id>/delete`.
+**Reading** (`tag_page.py`): `GET /tags`, `/tags/data`, `/tags/<id>/data`, `/tags/<id>/list?view=included|could|excluded&search=`, `/tags/youtube?name=&tag=`, `/tags/videos?tag=&name=`, `/tags/ignored?search=`, and `/tags/preview?new=` (with `rename=<id>` when renaming) or `?merge=&into=`, which say what an action would do before it is confirmed.
 
-Alias pill visual conventions: solid border = prefix match; dashed border = contains match; no border = exact match (most common). Context menu is dismissed on click-outside or Escape.
+- *Unsorted*: YouTube tags on two or more videos that no Tag includes and that aren't Ignored. One-video tags are left out on purpose: there are tens of thousands, and "Could include" finds those worth having.
+- *Could include*: unsorted YouTube tags on the Tag's own videos, those sharing a word with it first. A Tag with none to offer, such as an empty one, gets those sharing a word from the whole library. Its search box looks through every YouTube tag.
 
-**Tag groups section** (above canonical tag cards) — create/delete groups; each group card shows member canonical pills with a hover-× remove button and a `<select>` to add a canonical.
+**Changing** (`tag_actions.py`): `POST /tags/act` with `{action, names, …}` for include, exclude, ignore, unignore, new and move, on any number of names in one transaction. It returns an `undo` that `POST /tags/undo` applies, refusing if the same things have changed since. The browser holds the last undo; nothing is stored. Rename, merge and delete (`/tags/<id>/rename|merge|delete`) ask first and have no undo. Groups are at `/tags/groups…`.
 
-**Unclassified tag pool** — tags used on 2+ videos that have no canonical assignment and no alias rule. Rendered as checkbox pills; selecting one or more and typing a canonical name in the assign bar posts to `/tags/suggest/confirm` to create/update the canonical with those aliases.
+- Including a YouTube tag takes it from every other Tag; excluding affects only that Tag. An include is kept word for word in the undo, since old ones may have capitals.
+- Excluding returns which YouTube tags are now in no Tag and so back in Unsorted; the page offers to ignore those too, and one Undo covers both, unless another browser tab changed one of them in between. Ignoring takes a YouTube tag out of every Tag, so the page asks first when another Tag includes it.
+- `tag_exclusions` remembers what the user excluded, so it isn't offered for that Tag again. Including it removes the exclusion.
+- Renaming keeps the old name as an include, so no video loses the Tag.
+- `seen` says what the page showed for each YouTube tag (which Tags include it, whether it is Ignored). If another tab has changed that, the action is refused rather than overriding it.
+- Making a Tag of a name already in use puts it on other videos and may take it from another Tag. The server refuses with `tell` until the request repeats those facts as `told`, so no route or fast keystroke can skip the warning.
+- `remove_from_videos` and `put_back_on_videos` record hand edits on many videos at once, from the tick boxes in the detail. What the Tag includes stays the same, so a new video can still get the Tag. An earlier removal is kept even while no include covers the video, and putting a Tag back where none does stores it as added by hand. Each video says which of the Tag's YouTube tags it has, and the effect of excluding one names the others that keep the Tag on.
+- Tag names can't contain a comma: cards get their Tags as one comma-separated string.
 
-**LLM suggestions (Smart Suggest)** — grouped suggestion cards above the pool. Each card shows a proposed canonical name (editable) and member tags as checkboxes. Accept posts to `/tags/suggest/confirm`. The unclassified pool's `min_videos` default is 2, hiding the 23K single-video long tail.
+**Only Airchivist's own page may change anything.** Any website can send a request to a server on localhost, so every POST in this blueprint must carry an `Origin` matching its `Host`, the `Host` must be localhost, an IP address or the `--host` value (otherwise a site could point its own domain at this machine), and the body must be JSON. The library and queue routes in `routes.py` don't have this check yet; see `TODO.md`.
+
+**In the browser**: rows leave the list at once and the server's real state replaces the lists afterwards. Writes are sent one at a time in order, and nothing is reloaded while one is waiting, so fast repeated keys can't act on a row twice or bring back a stale list. 80 rows are drawn at first; Select all covers all of them. Everything done by dragging also has a button. Wording: a Tag *includes* YouTube tags, a video *has* a Tag, and a YouTube tag is *added to* or *moved between* Tags. Nothing "gives" a Tag; the user found that word unclear. Single keys do nothing while typing, with a dialog open, or when held down. Tags on the left are links, because Firefox may drag a button only by its text.
+
+### Card menus
+
+`card-menus.js`, from `base.html`, on every page with video cards. Right-clicking a Tag shows why it is there (`GET /videos/<id>/tags`), with Remove and Open Tag. Right-clicking a card offers Add tag, Archive, and Put back for each Tag removed by hand (the same request as adding it, so it returns even where no include covers the video now). `/videos/<id>/tags/add` answers 409 for an unknown name unless told to create it, so a typo can't make a Tag. Each returns the card's new pills, put into every copy of that card on the page.
+
+### AI suggestions
+
+`POST /tags/suggest` asks about up to 500 Unsorted YouTube tags that have no stored answer; `/tags/groups/suggest` puts ungrouped Tags in existing groups. **Both run only when their button is clicked, never on page load**, so nothing is sent or spent without a click. Tag, YouTube tag and group names are sent, and how many videos each Tag is on; titles and links are not. Answers are kept in `tag_suggestions`, one per YouTube tag, including "none", so the same thing isn't asked twice; "Suggest again" re-asks only those with nothing to offer. A stored suggestion is checked when read: an excluded or deleted Tag isn't suggested. Creating a Tag turns every suggestion to create it into a suggestion of that Tag, so it follows a rename or merge. The grouping request runs outside the page's queue of writes, since it can take minutes, and only moves Tags that are still ungrouped when it returns.
 
 `webapp/llm_tagger.py` raises a single error hierarchy: `LLMError` (base),
 `LLMUnavailableError` (no `anthropic` package or no `ANTHROPIC_API_KEY`), and
-`LLMResponseError` (the model replied without calling the tool). Routes catch
-`LLMError` and nothing broader, and redirect with a stable code
-(`?llm_error=unavailable`) that `tags.html` maps to copy — never `str(e)`, which
-used to put internal exception text in the address bar, browser history, and any
-access log. Anything that is not an `LLMError` propagates as a 500 so it lands in
-the server log rather than a query param. `LLMError` subclasses `RuntimeError`,
+`LLMResponseError` (the model didn't call the tool, or its answer was cut off).
+Routes catch `LLMError` and nothing broader, and answer 502 with fixed wording, never
+`str(e)`. Anything else propagates as a 500 so it lands in the server log. `LLMError` subclasses `RuntimeError`,
 deliberately not `OSError` — the previous code raised `EnvironmentError`, an
 `OSError` alias, so an upstream `except OSError` would have caught a missing API
 key as if it were a file or socket failure. Both public functions route their API
@@ -464,7 +467,7 @@ the forced `tool_choice`, and the "did it actually call the tool" check.
 
 The toggle lives in `base.html`'s header nav as `#theme-toggle-btn` (`.theme-toggle-btn`, an icon-only button styled to match the toolbar's other bordered controls). Its script cycles System → Light → Dark → System on click, storing the explicit choice (`"light"` or `"dark"`) in `localStorage['theme']` or removing that key entirely for "System". The icon (◐ / ☀ / ☾) and `title` tooltip reflect the current *setting*, not necessarily the rendered appearance. A second, separate inline `<script>` sits in `<head>` — before the stylesheet `<link>`, and deliberately *not* `defer`red like the app's other scripts — that reads `localStorage` and sets `data-theme` on `<html>` synchronously before first paint; without it, a user who chose "Light" would see a flash of the dark theme on every full page load, since the preference lives client-side only and the server has no way to know it when rendering the initial HTML.
 
-**Scope of the color-token conversion**: only colors that recur across the whole app (page/card/input backgrounds, the 4-step text-gray hierarchy, borders, tag/pool pills, thumbnail placeholders, and the two link-hover reds) were converted to tokens — roughly a dozen distinct values that, because they're reused identically everywhere, end up giving every page (main list, tags admin, channels, watch-later, hidden, modals) a working light theme even though only the main list/header/video-card area was explicitly mocked up and approved before implementing. Deliberately left as literal, theme-invariant colors: the accent red button background/hover (`#cc0000`/`#ee0000` — already has enough contrast on both a near-black and a white background, so no light-mode variant is needed), white text-on-colored-background (`#fff` on red buttons or black thumbnail overlays), the black `rgba(0,0,0,…)` thumbnail/modal overlays (sit on photos or a fixed backdrop, not the page background), and every one-off status/decorative color — the LLM tag-suggestion panel's blue/green/amber palette, confidence badges, the favorite-star gold (`#f5c518`), watched/applied green (`#4caf50`), `nav-hidden` orange, and the tags-admin page's `#111`/`#555`/`#252525`/etc. form and pill colors. These are self-contained (each sets its own background *and* foreground together) so they render fine on either theme as-is, but their contrast was not individually re-verified against a light background — a known gap, not an oversight, should any of them read poorly in light mode later.
+**Scope of the color-token conversion**: only colors that recur across the whole app (page/card/input backgrounds, the 4-step text-gray hierarchy, borders, tag/pool pills, thumbnail placeholders, and the two link-hover reds) were converted to tokens — roughly a dozen distinct values that, because they're reused identically everywhere, end up giving every page (main list, tags admin, channels, watch-later, hidden, modals) a working light theme even though only the main list/header/video-card area was explicitly mocked up and approved before implementing. Deliberately left as literal, theme-invariant colors: the accent red button background/hover (`#cc0000`/`#ee0000` — already has enough contrast on both a near-black and a white background, so no light-mode variant is needed), white text-on-colored-background (`#fff` on red buttons or black thumbnail overlays), the black `rgba(0,0,0,…)` thumbnail/modal overlays (sit on photos or a fixed backdrop, not the page background), and every one-off status/decorative color — the favorite-star gold (`#f5c518`), watched green (`#4caf50`), `nav-hidden` orange, and the card menus' dark popup colors. These are self-contained (each sets its own background *and* foreground together) so they render fine on either theme as-is, but their contrast was not individually re-verified against a light background — a known gap, not an oversight, should any of them read poorly in light mode later.
 
 ### Type Scale (Font Size / Weight Tokens)
 
@@ -472,15 +475,13 @@ The toggle lives in `base.html`'s header nav as `#theme-toggle-btn` (`.theme-tog
 
 The stylesheet previously had 15 distinct font-size literals used inconsistently for the same visual role — e.g. `.video-channel` at `0.85rem` sat directly above `.video-meta` at `0.8rem` on the same card, and small buttons were variously `0.8rem`/`0.85rem`/`0.9rem` with no discernible pattern across `.reset-btn`/`.secondary-btn`/`.btn-restore`. `--font-size-sm` (0.85rem) absorbs the five near-duplicate values that were all really the same "secondary/meta text" role (`0.8`, `0.82`, `0.85`, `0.875`, `0.9rem` — about 50 of the file's ~80 font-size declarations); `--font-size-xs` absorbs `0.75`/`0.78rem`; `--font-size-base` absorbs `0.95`/`1`/`1.05rem`. The concrete bug this caught: the header nav's own secondary links weren't consistent with each other — "Tags"/"Channels"/"Watch Later" were inline-styled at `0.9rem` while "Archived"/"Install bookmarklet" used their own classes at `0.85rem`. Fixed by giving all five a shared `.nav-link-secondary` class (`webapp/templates/base.html`); `.nav-hidden`/`.nav-install` now only carry their color override.
 
-**Left as literal, not tokenized**: the handful of icon-glyph sizes (`.theme-toggle-btn` and `.shelf-icon-btn` at `1rem`, `.suggestion-dismiss-btn` at `1.2rem`, `.shelf-header h2::before`'s caret at `1.3em`, `.carousel-arrow` at `1.4rem`) — these size a single Unicode character used as a button icon, not reading text, so folding them into the type scale risked visually breaking icon proportions for no consistency benefit (nothing else shares their role). `.alias-edit-input` (an *editable* alias-pattern text field, not a pill) intentionally keeps `font-family: monospace` — editing a literal match pattern benefits from a fixed-width font. `.alias-pill` (the read-only display pill) no longer does; see Tag Pill Consistency below.
+**Left as literal, not tokenized**: the handful of icon-glyph sizes (`.theme-toggle-btn` and `.shelf-icon-btn` at `1rem`, `.shelf-header h2::before`'s caret at `1.3em`, `.carousel-arrow` at `1.4rem`) — these size a single Unicode character used as a button icon, not reading text, so folding them into the type scale risked visually breaking icon proportions for no consistency benefit (nothing else shares their role).
 
 See "Use design tokens for colors, font sizes, and font weights" in `CLAUDE.md` for the standing rule this establishes going forward.
 
 ### Tag Pill Consistency
 
-Every "tag pill"-shaped element in the app shares the same base look — `background: var(--pill-bg); color: var(--pill-text); font-size: var(--font-size-xs)`, sans-serif — matching `.tag-pill` on the main video-card list: `.pool-tag` (unclassified-tag checkbox pills on `/tags`), `.alias-pill` (an alias pattern displayed under its canonical tag), and `.group-member-pill` (a canonical tag's membership in a named group). `.alias-pill` previously rendered in `font-family: monospace` with hardcoded (non-theme-aware) colors — dropped in favor of the shared tokens; there was no real reason for a *read-only* alias display to be monospace (its sibling *editable* field, `.alias-edit-input`, legitimately keeps monospace — see Type Scale above). A shared `--pill-hover-bg` token (dark `#333` / light `#ddd`) replaced three slightly-different literal hover backgrounds (`.alias-pill`, `.group-member-pill`, `.pool-tag` each had their own).
-
-`.pool-tag-related` (AI-suggested "related tags" shown above the unclassified pool) is the one deliberate exception: it keeps a distinct green color scheme rather than matching the standard pill look, since it signals "this is a suggestion, not yet a real tag" — a meaningful distinction that would be lost by unifying it. It's now theme-aware via its own token family (`--pill-suggested-bg`/`-text`/`-hover-bg`/`-hover-text`/`-active-bg`, plus `--pill-suggested-container-bg`/`-border`/`-label` for the surrounding `.tag-related` box), with hand-picked light-mode greens rather than a mechanical dark-to-light inversion — there was no pre-existing light equivalent to preserve, unlike the rest of the theme which mirrors colors the app already had.
+`.tag-pill`, on video cards, is the only pill: `--pill-bg`, `--pill-text`, `--font-size-xs`. The tag page lists rows instead of pills, because each needs a checkbox, a count and an action.
 
 ### Main View (`index.html`)
 

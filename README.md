@@ -19,7 +19,7 @@ Expect the commit history and docs to reflect this ongoing learning process.
 ## Features
 
 - Searchable, filterable video library (channel, tag, favorites, watch status, duration, date)
-- Tagging with tag groups, aliases, and optional AI-assisted suggestions; tags you set on a video by hand always stick
+- Tagging: sort the tags YouTube gives your videos into your own, in groups, with optional AI suggestions; tags you set on a video by hand always stick
 - Watch Later queue with drag-to-reorder
 - Rediscover shelf — resurfaces videos you've forgotten about
 - Channel tracking, separate from individual videos
@@ -184,10 +184,14 @@ It checks that every video keeps exactly the tags it showed, and changes nothing
 would not. Optionally, `--review-tag-overlaps` then walks through tags whose name is also a
 rule of another tag, and merges or separates each pair. New libraries need neither.
 
+Updating to the tag page of 2026-12-24 needs no command: the first start updates the
+database. Back it up first; AI suggestions stored by older versions are dropped.
+
 ## Optional: AI-assisted tag suggestions
 
-Set an Anthropic API key before starting the webapp to enable LLM-suggested tags on the
-Tags page:
+Set an Anthropic API key before starting the webapp to get a **Suggest Tags** button on the
+Tags page. It sends your tag and group names with how many videos
+each tag is on, never titles or links, and only when clicked:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...

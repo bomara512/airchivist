@@ -22,7 +22,7 @@
       {% if stats is defined %}
       <span class="nav-stats">{{ stats.total_videos }} videos &middot; {{ stats.total_channels }} channels</span>
       {% endif %}
-      <a href="{{ url_for('main.tags') }}" class="nav-link-secondary">Tags</a>
+      <a href="{{ url_for('tags.page') }}" class="nav-link-secondary">Tags</a>
       <a href="{{ url_for('main.channels') }}" class="nav-link-secondary">Channels</a>
       <a href="{{ url_for('main.watch_later') }}" class="nav-link-secondary">Watch Later</a>
       {% if stats is defined and stats.hidden_count %}
@@ -85,25 +85,28 @@
     </div>
   </div>
 
-  <!-- Context menus (shared across all pages) -->
+  <!-- Menus on video cards (shared across all pages); see card-menus.js -->
   <div id="tag-pill-menu" class="context-menu">
+    <p class="context-menu-note"></p>
     <button id="tag-pill-remove">✕ Remove from video</button>
+    <button id="tag-pill-open">Open Tag</button>
   </div>
 
   <div id="video-card-menu" class="context-menu">
     <button id="video-card-hide">Archive video</button>
     <button id="video-card-add-tag">Add tag…</button>
+    <div id="video-card-put-back"></div>
   </div>
 
   <div id="video-card-add-tag-popover" class="context-menu add-tag-popover">
-    <input id="video-card-add-tag-input" class="popover-input" list="canonical-tag-datalist" placeholder="Tag name…" aria-label="Tag name" autocomplete="off">
+    <div class="tag-picker-slot"></div>
+    <div class="context-menu-note"></div>
   </div>
+  <div id="card-notice" class="tag-notice" aria-live="polite"></div>
+  <script type="application/json" id="tag-names">{{ tag_names | tojson }}</script>
 
-  <datalist id="canonical-tag-datalist">
-    {% for name in canonical_tag_names %}
-    <option value="{{ name }}">
-    {% endfor %}
-  </datalist>
+  <script src="{{ url_for('static', filename='tag-shared.js') }}"></script>
+  <script src="{{ url_for('static', filename='card-menus.js') }}"></script>
 
   <script>
   (function () {
@@ -187,130 +190,6 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && deleteModal.classList.contains('modal-open')) closeDeleteModal();
-    });
-
-    // Tag pill context menu
-    var pillMenu = document.getElementById('tag-pill-menu');
-    var activePill = null;
-
-    function hidePillMenu() { pillMenu.style.display = 'none'; activePill = null; }
-
-    // Video card right-click menu
-    var cardMenu = document.getElementById('video-card-menu');
-    var activeCard = null;
-
-    function hideCardMenu() { cardMenu.style.display = 'none'; activeCard = null; }
-
-    document.addEventListener('contextmenu', function (e) {
-      if (e.target.closest('.tag-pill')) {
-        hideCardMenu();
-        var pill = e.target.closest('.tag-pill');
-        e.preventDefault();
-        activePill = pill;
-        pillMenu.style.display = 'block';
-        var x = Math.min(e.clientX, window.innerWidth - pillMenu.offsetWidth - 8);
-        var y = Math.min(e.clientY, window.innerHeight - pillMenu.offsetHeight - 8);
-        pillMenu.style.left = x + 'px';
-        pillMenu.style.top = y + 'px';
-        return;
-      }
-      hidePillMenu();
-
-      var card = e.target.closest('.video-card');
-      if (!card) { hideCardMenu(); return; }
-      e.preventDefault();
-      activeCard = card;
-      document.getElementById('video-card-hide').style.display = card.closest('.hidden-videos-grid') ? 'none' : '';
-      cardMenu.style.display = 'block';
-      var x = Math.min(e.clientX, window.innerWidth - cardMenu.offsetWidth - 8);
-      var y = Math.min(e.clientY, window.innerHeight - cardMenu.offsetHeight - 8);
-      cardMenu.style.left = x + 'px';
-      cardMenu.style.top = y + 'px';
-    });
-
-    document.addEventListener('click', function (e) {
-      if (!pillMenu.contains(e.target)) hidePillMenu();
-      if (!cardMenu.contains(e.target)) hideCardMenu();
-      if (!addTagPopover.contains(e.target)) hideAddTagPopover();
-    });
-
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') { hidePillMenu(); hideCardMenu(); hideAddTagPopover(); }
-    });
-
-    document.getElementById('tag-pill-remove').addEventListener('click', function () {
-      if (!activePill) return;
-      var tagName = activePill.dataset.tagName;
-      var videoId = activePill.closest('.video-tags').dataset.videoId;
-      var pill = activePill;
-      hidePillMenu();
-      fetch('/videos/' + videoId + '/tags/remove', {
-        method: 'POST',
-        body: new URLSearchParams({ tag_name: tagName })
-      }).then(function (r) { if (r.ok) pill.remove(); });
-    });
-
-    document.getElementById('video-card-hide').addEventListener('click', function () {
-      if (!activeCard) return;
-      var videoId = activeCard.dataset.videoId;
-      var card = activeCard;
-      hideCardMenu();
-      fetch('/videos/' + videoId + '/hide', { method: 'POST' })
-        .then(function (r) { if (r.ok) card.remove(); });
-    });
-
-    // Add tag to video — inline popover from the card context menu
-    var addTagPopover = document.getElementById('video-card-add-tag-popover');
-    var addTagInput = document.getElementById('video-card-add-tag-input');
-    var addTagVideoId = null;
-
-    function hideAddTagPopover() { addTagPopover.style.display = 'none'; addTagVideoId = null; }
-
-    document.getElementById('video-card-add-tag').addEventListener('click', function (e) {
-      e.stopPropagation(); // don't let this bubble into the outside-click handler above and immediately hide the popover it's about to show
-      if (!activeCard) return;
-      var rect = cardMenu.getBoundingClientRect();
-      addTagVideoId = activeCard.dataset.videoId;
-      hideCardMenu();
-      addTagPopover.style.left = rect.left + 'px';
-      addTagPopover.style.top = rect.top + 'px';
-      addTagPopover.style.display = 'block';
-      addTagInput.value = '';
-      addTagInput.focus();
-    });
-
-    function submitAddTag() {
-      var tagName = addTagInput.value.trim();
-      var videoId = addTagVideoId;
-      hideAddTagPopover();
-      if (!tagName || !videoId) return;
-      fetch('/videos/' + videoId + '/tags/add', {
-        method: 'POST',
-        body: new URLSearchParams({ tag_name: tagName })
-      })
-        .then(function (r) { return r.ok ? r.text() : null; })
-        .then(function (html) {
-          if (html === null) return;
-          document.querySelectorAll('.video-card[data-video-id="' + videoId + '"]').forEach(function (card) {
-            var infoDiv = card.querySelector('.video-info');
-            var existingTags = infoDiv.querySelector('.video-tags');
-            var hiddenActions = infoDiv.querySelector('.hidden-actions');
-            // _tag_pills.html renders nothing when a video has no tags yet (no .video-tags
-            // to replace), and on the Hidden page the pills must land before .hidden-actions,
-            // not at the end of .video-info, to match server-rendered order.
-            if (existingTags) {
-              existingTags.outerHTML = html;
-            } else if (hiddenActions) {
-              hiddenActions.insertAdjacentHTML('beforebegin', html);
-            } else {
-              infoDiv.insertAdjacentHTML('beforeend', html);
-            }
-          });
-        });
-    }
-
-    addTagInput.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); submitAddTag(); }
     });
 
     // Favorite toggle button — update all cards with same video_id (handles carousel clones)

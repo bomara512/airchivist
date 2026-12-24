@@ -4,16 +4,18 @@ import sqlite3
 from flask import Flask, g
 
 from webapp import filters as _filters
-from webapp.db import get_canonical_tags_for_filter, get_stats, get_watch_later_video_ids, init_webapp_tables
+from webapp.db import get_stats, get_tag_names, get_watch_later_video_ids, init_webapp_tables
 
 
 def _regexp(pattern, string):
     return bool(re.search(pattern, string or "", re.IGNORECASE))
 
 
-def create_app(db_path: str) -> Flask:
+def create_app(db_path: str, host: str = "localhost") -> Flask:
+    """`host` is the name the server is started on; the tag page accepts changes under it."""
     app = Flask(__name__)
     app.config["DATABASE"] = db_path
+    app.config["SERVER_HOST"] = host
     init_webapp_tables(db_path)
 
     @app.before_request
@@ -38,11 +40,11 @@ def create_app(db_path: str) -> Flask:
         return {"watch_later_ids": get_watch_later_video_ids(db)}
 
     @app.context_processor
-    def inject_canonical_tag_names():
+    def inject_tag_names():
         db = g.get("db")
         if db is None:
-            return {"canonical_tag_names": []}
-        return {"canonical_tag_names": get_canonical_tags_for_filter(db)}
+            return {"tag_names": []}
+        return {"tag_names": get_tag_names(db)}
 
     @app.teardown_appcontext
     def close_db(exc):
@@ -50,8 +52,9 @@ def create_app(db_path: str) -> Flask:
         if db is not None:
             db.close()
 
-    from webapp import routes
+    from webapp import routes, tag_routes
     app.register_blueprint(routes.bp)
+    app.register_blueprint(tag_routes.bp)
 
     app.jinja_env.filters["view_count"] = _filters.format_view_count
     app.jinja_env.filters["date"] = _filters.format_date

@@ -3,9 +3,7 @@ from flask import Blueprint, abort, g, jsonify, redirect, render_template, reque
 
 from crawler.models import YT_CHANNEL_RE, FetchStatus, canonical_channel_url, extract_video_id
 from webapp import db as _db
-from webapp import llm_tagger as _llm
 from webapp.api import ApiStatus, cors_json, video_api_route
-from webapp.db import MatchType
 from webapp.filters import shelf_expires_label
 from webapp.pagination import pagination_context, requested_page
 from webapp.video_filters import VideoListFilters, group_videos
@@ -13,23 +11,6 @@ from webapp.video_filters import VideoListFilters, group_videos
 bp = Blueprint("main", __name__)
 
 PAGE_SIZE = 100
-
-# Which failure the user is looking at, as a stable code `tags.html` maps to copy.
-# Never `str(e)`: a redirect target lands in the address bar, browser history, and
-# any access log.
-_LLM_ERROR_CODES = {
-    _llm.LLMUnavailableError: "unavailable",
-    _llm.LLMRequestError: "request_failed",
-    _llm.LLMResponseError: "bad_response",
-}
-
-
-def _llm_error_code(exc: _llm.LLMError) -> str:
-    for cls, code in _LLM_ERROR_CODES.items():
-        if isinstance(exc, cls):
-            return code
-    return "unavailable"
-
 
 
 @bp.route("/")
@@ -123,30 +104,6 @@ def channels():
             return render_template("_channels_load_more.html", **template_vars)
         return render_template("_channels_container.html", **template_vars)
     return render_template("channels.html", **template_vars)
-
-
-@bp.route("/videos/<video_id>/tags/remove", methods=["POST"])
-def video_remove_tag(video_id):
-    tag_name = request.form.get("tag_name", "").strip()
-    if tag_name:
-        tag_id = _db.get_tag_id_by_name(g.db, tag_name)
-        if tag_id is not None:
-            _db.remove_video_tag(g.db, video_id, tag_id)
-    return "", 204
-
-
-@bp.route("/videos/<video_id>/tags/add", methods=["POST"])
-def video_add_tag(video_id):
-    tag_name = request.form.get("tag_name", "").strip()
-    if not tag_name:
-        abort(400)
-    video = _db.get_video_by_id(g.db, video_id)
-    if not video:
-        abort(404)
-    tag_id = _db.create_canonical_tag(g.db, tag_name)
-    _db.add_video_tag(g.db, video_id, tag_id)
-    tags = _db.get_canonical_tags_for_video(g.db, video_id)
-    return render_template("_tag_pills.html", video={"video_id": video_id, "tags": ",".join(tags)})
 
 
 @bp.route("/visit/<video_id>")
@@ -249,38 +206,6 @@ def install():
     return render_template("install.html")
 
 
-@bp.route("/tags", methods=["GET", "POST"])
-def tags():
-    if request.method == "POST":
-        name = request.form.get("name", "").strip()
-        if name:
-            _db.create_canonical_tag(g.db, name)
-        return redirect(url_for("main.tags"))
-    canonical = _db.get_canonical_tags(g.db)
-    tag_groups = _db.get_tag_groups(g.db)
-    grouped_ids = {m["id"] for grp in tag_groups for m in grp["members"]}
-    ungrouped_count = sum(1 for t in canonical if t["id"] not in grouped_ids)
-    unclassified, total_unclassified = _db.get_unclassified_tags(g.db)
-    pool_hash = _llm.compute_pool_hash(unclassified)
-    llm_stale = _db.is_llm_suggestion_cache_stale(g.db, pool_hash)
-    llm_suggestions = _db.get_llm_suggestions(g.db)
-    return render_template(
-        "tags.html",
-        canonical_tags=canonical,
-        tag_groups=tag_groups,
-        ungrouped_count=ungrouped_count,
-        unclassified_tags=unclassified,
-        total_unclassified=total_unclassified,
-        llm_available=_llm.is_available(),
-        llm_stale=llm_stale,
-        llm_suggestions=llm_suggestions,
-        llm_error=request.args.get("llm_error"),
-        taken=request.args.get("taken"),
-        taken_by=request.args.get("taken_by"),
-        assigned_groups=request.args.get("assigned_groups", type=int),
-    )
-
-
 @bp.route("/watch-later")
 def watch_later():
     queue = _db.get_watch_later_queue(g.db)
@@ -289,156 +214,6 @@ def watch_later():
         queue=queue,
         queue_count=len(queue),
     )
-
-
-@bp.route("/tags/<int:tag_id>/alias", methods=["POST"])
-def tag_add_alias(tag_id):
-    pattern = request.form.get("pattern", "").strip()
-    match_type = request.form.get("match_type", "exact")
-    if pattern and match_type in MatchType:
-        existing = _db.find_alias(g.db, pattern, match_type)
-        if existing:
-            return redirect(url_for("main.tags", taken=pattern, taken_by=existing[1]))
-        _db.add_alias(g.db, tag_id, pattern, match_type)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/<int:tag_id>/alias/<int:alias_id>/delete", methods=["POST"])
-def tag_delete_alias(tag_id, alias_id):
-    _db.delete_alias(g.db, alias_id)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/<int:tag_id>/alias/<int:alias_id>/edit", methods=["POST"])
-def tag_edit_alias(tag_id, alias_id):
-    pattern = request.form.get("pattern", "").strip()
-    match_type = request.form.get("match_type", "exact")
-    if pattern and match_type in MatchType:
-        if not _db.edit_alias(g.db, alias_id, pattern, match_type):
-            existing = _db.find_alias(g.db, pattern, match_type)
-            return redirect(url_for("main.tags", taken=pattern, taken_by=existing[1] if existing else None))
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/noise", methods=["POST"])
-def tag_mark_noise():
-    tag_name = request.form.get("tag_name", "").strip()
-    if tag_name:
-        _db.mark_tag_noise(g.db, tag_name)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/pool-videos")
-def tag_pool_videos():
-    tag_name = request.args.get("tag", "").strip()
-    if not tag_name:
-        return jsonify([])
-    titles = _db.get_video_titles_for_tag(g.db, tag_name)
-    return jsonify(titles)
-
-
-@bp.route("/tags/related")
-def tag_related():
-    tag_name = request.args.get("tag", "").strip()
-    if not tag_name:
-        return jsonify([])
-    related = _db.get_related_unclassified_tags(g.db, tag_name)
-    return jsonify(related)
-
-
-@bp.route("/tags/groups", methods=["POST"])
-def tag_group_create():
-    name = request.form.get("name", "").strip()
-    if name:
-        _db.create_tag_group(g.db, name)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/groups/<int:group_id>/delete", methods=["POST"])
-def tag_group_delete(group_id):
-    _db.delete_tag_group(g.db, group_id)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/groups/<int:group_id>/members", methods=["POST"])
-def tag_group_add_member(group_id):
-    canonical_tag_id = request.form.get("canonical_tag_id", type=int)
-    if canonical_tag_id:
-        _db.add_canonical_to_group(g.db, group_id, canonical_tag_id)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/groups/<int:group_id>/members/<int:tag_id>/delete", methods=["POST"])
-def tag_group_remove_member(group_id, tag_id):
-    _db.remove_canonical_from_group(g.db, group_id, tag_id)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/groups/auto-assign", methods=["POST"])
-def tag_groups_auto_assign():
-    ungrouped = _db.get_ungrouped_canonicals(g.db)
-    if not ungrouped:
-        return redirect(url_for("main.tags"))
-    groups = _db.get_tag_groups(g.db)
-    try:
-        assignments = _llm.suggest_group_assignments(ungrouped, groups)
-    except _llm.LLMError as e:
-        # A stable code, not str(e): this lands in the address bar and browser
-        # history, and `tags.html` renders it. Anything that is not an LLMError is
-        # left to propagate as a 500 so it shows up in the log instead of the URL.
-        return redirect(url_for("main.tags", llm_error=_llm_error_code(e)))
-    for item in assignments:
-        _db.add_canonical_to_group(g.db, item["group_id"], item["canonical_id"])
-    return redirect(url_for("main.tags", assigned_groups=len(assignments)))
-
-
-@bp.route("/tags/suggest/confirm", methods=["POST"])
-def tag_suggest_confirm():
-    canonical_name = request.form.get("canonical_name", "").strip()
-    members = [m for m in request.form.getlist("member") if m.strip()]
-    suggestion_id = request.form.get("suggestion_id", type=int)
-    if canonical_name and members:
-        if suggestion_id:
-            # Confirming from a Smart Suggest — also dismiss the suggestion
-            suggestion = _db.get_llm_suggestion_by_id(g.db, suggestion_id)
-            all_members = suggestion["members"] if suggestion else members
-            _db.confirm_and_dismiss_suggestion(g.db, canonical_name, members, suggestion_id, all_members)
-        else:
-            # Manual assignment — just create the aliases without a suggestion to dismiss
-            _db.confirm_and_dismiss_suggestion(g.db, canonical_name, members, None, members)
-    elif suggestion_id:
-        _db.dismiss_llm_suggestion(g.db, suggestion_id)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/llm-suggest", methods=["POST"])
-def tags_llm_suggest():
-    canonical = _db.get_canonical_tags(g.db)
-    unclassified, _ = _db.get_unclassified_tags(g.db)
-    pool_hash = _llm.compute_pool_hash(unclassified)
-    try:
-        suggestions = _llm.get_suggestions(canonical, unclassified)
-    except _llm.LLMError as e:
-        # See tag_groups_auto_assign: a code, not exception text.
-        return redirect(url_for("main.tags", llm_error=_llm_error_code(e)))
-    _db.save_llm_suggestions(g.db, suggestions, pool_hash)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/llm-suggest/<int:suggestion_id>/dismiss", methods=["POST"])
-def tags_llm_suggest_dismiss(suggestion_id):
-    _db.dismiss_llm_suggestion(g.db, suggestion_id)
-    return redirect(url_for("main.tags"))
-
-
-@bp.route("/tags/llm-suggest/<int:suggestion_id>/accept-noise", methods=["POST"])
-def tags_llm_suggest_accept_noise(suggestion_id):
-    members = [m.strip() for m in request.form.getlist("member") if m.strip()]
-    suggestion = _db.get_llm_suggestion_by_id(g.db, suggestion_id)
-    all_members = suggestion["members"] if suggestion else []
-    rejected = [m for m in all_members if m not in set(members)]
-    _db.accept_noise_and_dismiss_suggestion(g.db, suggestion_id, members, rejected)
-    return redirect(url_for("main.tags"))
 
 
 @bp.route("/videos/<video_id>/favorite", methods=["POST"])

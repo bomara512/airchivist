@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import os
-import re
 from typing import Any
 
 DEFAULT_MODEL = "claude-haiku-4-5-20251001"
-MAX_ANCHOR_TAGS = 300   # top tags by video count, always sent
-MAX_TAGS = 500          # total cap including keyword-expanded satellites
-_SUGGEST_MAX_TOKENS = 4096
+MAX_NAMES = 500  # YouTube tags to ask about in one request
+_TIMEOUT = 180.0  # seconds; the library's own default is ten minutes
+_SUGGEST_MAX_TOKENS = 8192
 _GROUP_ASSIGN_MAX_TOKENS = 1024
 
 # Sentinel `canonical` value marking a suggestion group as noise rather than a
@@ -56,7 +53,7 @@ def _client():
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
         raise LLMUnavailableError("ANTHROPIC_API_KEY environment variable is not set")
-    return anthropic.Anthropic(api_key=api_key)
+    return anthropic.Anthropic(api_key=api_key, timeout=_TIMEOUT, max_retries=1)
 
 
 def _call_tool(*, system: str, tool: dict, user_message: str, model: str, max_tokens: int) -> dict[str, Any]:
@@ -83,63 +80,10 @@ def _call_tool(*, system: str, tool: dict, user_message: str, model: str, max_to
     tool_use = next((b for b in response.content if b.type == "tool_use"), None)
     if tool_use is None:
         raise LLMResponseError(f"LLM did not call the {tool['name']} tool")
+    if response.stop_reason == "max_tokens":
+        raise LLMResponseError("The answer was cut short")
     return tool_use.input
 
-# Words too generic to use as expansion signals — domain terms are kept.
-_EXPANSION_STOP_WORDS = frozenset({
-    # Function / filler words
-    "a", "an", "the", "for", "in", "on", "at", "to", "of", "and", "or",
-    "is", "it", "its", "how", "what", "why", "when", "with", "from", "by",
-    "my", "your", "our", "this", "that", "these", "those", "not", "but",
-    "get", "got", "let", "all", "just", "more", "most",
-    # Generic YouTube / content words
-    "video", "videos", "watch", "channel", "playlist",
-    "tutorial", "tutorials", "guide", "guides", "lesson", "lessons",
-    "part", "episode", "series", "vol", "season",
-    "new", "best", "top", "great", "good", "official",
-    "full", "complete", "easy", "simple", "quick", "fast", "free",
-    "tips", "tricks", "basics", "beginner", "beginners", "advanced",
-    "learn", "learning", "teach", "teaching",
-    "make", "making", "build", "building", "create", "creating",
-    "use", "using", "work", "working",
-    "day", "year", "time", "way", "thing", "things",
-})
-
-
-def _tokenize_for_expansion(name: str) -> frozenset[str]:
-    words = re.findall(r'[a-z0-9]+', name.lower())
-    return frozenset(w for w in words if len(w) > 2 and w not in _EXPANSION_STOP_WORDS)
-
-
-def _select_for_llm(unclassified: list[dict]) -> list[dict]:
-    """
-    Select tags to send to the LLM using keyword expansion.
-
-    Takes the top MAX_ANCHOR_TAGS by video count, extracts significant words
-    from them, then pulls in additional tags from the rest of the pool that
-    share those words — up to MAX_TAGS total.
-
-    Example: "garageband tutorial" (rank 4) generates the expansion word
-    "garageband", pulling in "garageband for beginners" (rank 1075) and
-    "garageband noob" (rank 1075) as satellites.
-    """
-    if len(unclassified) <= MAX_TAGS:
-        return unclassified
-
-    anchors = unclassified[:MAX_ANCHOR_TAGS]
-    remaining = unclassified[MAX_ANCHOR_TAGS:]
-
-    anchor_words: set[str] = set()
-    for tag in anchors:
-        anchor_words.update(_tokenize_for_expansion(tag["name"]))
-
-    satellite_slots = MAX_TAGS - MAX_ANCHOR_TAGS
-    satellites = [
-        tag for tag in remaining
-        if _tokenize_for_expansion(tag["name"]) & anchor_words
-    ]
-
-    return anchors + satellites[:satellite_slots]
 
 _SYSTEM_PROMPT = """You are organizing tags from a personal YouTube video library into canonical categories.
 
@@ -195,31 +139,6 @@ _TOOL = {
 }
 
 
-def _build_user_message(
-    canonical_tags: list[dict],
-    unclassified_tags: list[dict],
-) -> str:
-    selected = _select_for_llm(unclassified_tags)
-    lines = []
-    if canonical_tags:
-        lines.append("Existing canonical tags:")
-        for t in canonical_tags:
-            lines.append(f"  {t['name']} ({t.get('video_count', 0)} videos)")
-    else:
-        lines.append("No canonical tags yet.")
-    lines.append("")
-    pool_size = len(unclassified_tags)
-    shown = len(selected)
-    if shown < pool_size:
-        lines.append(f"Unclassified tags to categorize ({shown} of {pool_size} shown):")
-    else:
-        lines.append(f"Unclassified tags to categorize ({shown} total):")
-    for t in selected:
-        count = t.get("video_count", 1)
-        lines.append(f"  \"{t['name']}\" ({count} video{'s' if count != 1 else ''})")
-    return "\n".join(lines)
-
-
 def is_available() -> bool:
     """True if the anthropic package is installed and ANTHROPIC_API_KEY is set."""
     try:
@@ -229,54 +148,42 @@ def is_available() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
 
-def get_suggestions(
-    canonical_tags: list[dict],
-    unclassified_tags: list[dict],
-    model: str = DEFAULT_MODEL,
-) -> list[dict]:
+def _strings(value: Any) -> list[str]:
+    return [v.strip().lower() for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def suggest_for(names: list[str], tags: list[dict], model: str = DEFAULT_MODEL) -> list[dict]:
+    """Ask where each of these YouTube tags belongs. Raises an LLMError.
+
+    `tags` are the user's Tags, {"name", "videos"}. Returns, for each name it had an answer
+    for, {"name", "kind": "tag"|"new"|"ignore", "tag", "new_name"}.
     """
-    Call the Anthropic API to get tag categorization suggestions.
+    lines = ["Existing canonical tags:"] if tags else ["No canonical tags yet."]
+    lines += [f"  {t['name']} ({t['videos']} videos)" for t in tags]
+    lines += ["", f"Unclassified tags to categorize ({len(names)}):"]
+    lines += [f'  "{name}"' for name in names]
+    reply = _call_tool(system=_SYSTEM_PROMPT, tool=_TOOL, user_message="\n".join(lines),
+                       model=model, max_tokens=_SUGGEST_MAX_TOKENS)
 
-    Returns a list of suggestion dicts:
-      {"canonical": str, "members": [str, ...], "confidence": str, "is_noise": bool}
+    existing = {t["name"] for t in tags}
+    unanswered = set(names)
+    rows: list[dict] = []
 
-    Raises LLMUnavailableError if the anthropic package or API key is missing,
-    LLMResponseError if the model does not call the expected tool. Both subclass
-    LLMError, which is what callers should catch.
-    """
-    result = _call_tool(
-        system=_SYSTEM_PROMPT,
-        tool=_TOOL,
-        user_message=_build_user_message(canonical_tags, unclassified_tags),
-        model=model,
-        max_tokens=_SUGGEST_MAX_TOKENS,
-    )
-    suggestions: list[dict] = []
+    def answer(members: Any, kind: str, tag: str | None = None, new_name: str | None = None) -> None:
+        for name in _strings(members):
+            if name in unanswered:  # the first answer counts, and only for names we asked about
+                unanswered.remove(name)
+                rows.append({"name": name, "kind": kind, "tag": tag, "new_name": new_name})
 
-    for item in result.get("assignments", []):
-        canonical = item.get("canonical", "").strip()
-        if not canonical:
-            continue
-        members = [m.strip() for m in item.get("members", []) if m and m.strip()]
-        if not members:
-            continue
-        suggestions.append({
-            "canonical": canonical,
-            "members": members,
-            "confidence": item.get("confidence", "medium"),
-            "is_noise": False,
-        })
-
-    noise = [t.strip() for t in result.get("noise", []) if t and t.strip()]
-    if noise:
-        suggestions.append({
-            "canonical": NOISE_CANONICAL,
-            "members": noise,
-            "confidence": "high",
-            "is_noise": True,
-        })
-
-    return suggestions
+    assignments = reply.get("assignments")
+    for item in assignments if isinstance(assignments, list) else []:
+        target = next(iter(_strings([item.get("canonical")])), "") if isinstance(item, dict) else ""
+        if target in existing:
+            answer(item.get("members"), "tag", tag=target)
+        elif target:
+            answer(item.get("members"), "new", new_name=target)
+    answer(reply.get("noise"), "ignore")
+    return rows
 
 
 _GROUP_ASSIGN_SYSTEM = """\
@@ -353,7 +260,7 @@ def suggest_group_assignments(
 
     Returns a list of {"canonical_id": int, "canonical_name": str,
                         "group_id": int, "group_name": str}.
-    Raises LLMUnavailableError / LLMResponseError as in get_suggestions.
+    Raises an LLMError as in suggest_for.
     """
     tool_input = _call_tool(
         system=_GROUP_ASSIGN_SYSTEM,
@@ -367,9 +274,12 @@ def suggest_group_assignments(
     group_by_name = {g["name"]: g for g in groups}
 
     result = []
-    for item in tool_input.get("assignments", []):
-        canonical_name = item.get("canonical", "").strip()
-        group_name = item.get("group", "").strip()
+    assignments = tool_input.get("assignments")
+    for item in assignments if isinstance(assignments, list) else []:
+        if not isinstance(item, dict):
+            continue
+        canonical_name = str(item.get("canonical", "")).strip()
+        group_name = str(item.get("group", "")).strip()
         canonical = canonical_by_name.get(canonical_name)
         group = group_by_name.get(group_name)
         if canonical and group:
@@ -380,9 +290,3 @@ def suggest_group_assignments(
                 "group_name": group_name,
             })
     return result
-
-
-def compute_pool_hash(unclassified_tags: list[dict]) -> str:
-    """Stable hash of the unclassified tag pool for staleness detection."""
-    names = sorted(t["name"] for t in unclassified_tags)
-    return hashlib.sha256(json.dumps(names).encode()).hexdigest()[:16]

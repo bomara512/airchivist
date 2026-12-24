@@ -5,13 +5,10 @@ import pytest
 
 from crawler.models import ChannelMetadata
 from webapp.db import (
-    accept_noise_and_dismiss_suggestion,
     add_alias,
     add_canonical_to_group,
     add_video_tag,
     collapse_case_variants,
-    confirm_and_dismiss_suggestion,
-    confirm_suggestion,
     count_channels,
     count_videos,
     create_canonical_tag,
@@ -19,22 +16,17 @@ from webapp.db import (
     create_tag_group,
     delete_alias,
     delete_tag,
-    dismiss_llm_suggestion,
-    edit_alias,
     get_all_channels,
     get_all_tags,
     get_all_videos,
     get_bookmarked_channel,
-    get_canonical_tags,
-    get_canonical_tags_for_filter,
     get_canonical_tags_for_filter_grouped,
     get_canonical_tags_for_video,
     get_channel,
     get_channels_page,
-    get_llm_suggestions,
     get_stats,
     get_tag_groups,
-    get_tag_id_by_name,
+    get_tag_names,
     get_tags_for_video,
     get_unclassified_tags,
     get_ungrouped_canonicals,
@@ -42,12 +34,10 @@ from webapp.db import (
     get_video_channel_names,
     get_videos_status_batch,
     init_webapp_tables,
-    is_llm_suggestion_cache_stale,
     link_youtube_tag,
     merge_tags,
     record_visit,
     remove_video_tag,
-    save_llm_suggestions,
     set_watched,
     upsert_channel,
 )
@@ -552,7 +542,7 @@ class TestDeleteTag:
         remove_video_tag(db_conn, "aaaaaaaaaa1", guitar)
         add_canonical_to_group(db_conn, create_tag_group(db_conn, "Music"), guitar)
         delete_tag(db_conn, guitar)
-        assert get_canonical_tags(db_conn) == []
+        assert get_tag_names(db_conn) == []
         assert get_canonical_tags_for_video(db_conn, "aaaaaaaaaa3") == []
         assert get_tags_for_video(db_conn, "aaaaaaaaaa1") == ["guitar"]
         for table in ("tag_aliases", "video_tag_edits", "tag_group_members"):
@@ -629,35 +619,6 @@ class TestGetUnclassifiedTags:
         tags, total = get_unclassified_tags(db_conn, max_tags=3)
         assert len(tags) == 3
         assert total > 3
-
-
-class TestConfirmSuggestion:
-    def test_creates_canonical_tag_and_aliases(self, db_conn):
-        db_conn.execute("INSERT OR IGNORE INTO tags (name) VALUES ('meal prep')")
-        db_conn.execute(
-            "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) VALUES (1, last_insert_rowid())"
-        )
-        db_conn.commit()
-        confirm_suggestion(db_conn, "meal-prep", ["meal prep"])
-        row = db_conn.execute("SELECT is_canonical FROM tags WHERE name='meal-prep'").fetchone()
-        assert row and row[0] == 1
-        alias = db_conn.execute(
-            "SELECT id FROM tag_aliases WHERE pattern='meal prep'"
-        ).fetchone()
-        assert alias is not None
-
-    def test_gives_the_tag_to_existing_videos(self, db_conn):
-        db_conn.execute("INSERT OR IGNORE INTO tags (name) VALUES ('meal prep')")
-        db_conn.commit()
-        tag_row = db_conn.execute("SELECT id FROM tags WHERE name='meal prep'").fetchone()
-        db_conn.execute(
-            "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) VALUES (1, ?)",
-            (tag_row[0],),
-        )
-        db_conn.commit()
-        confirm_suggestion(db_conn, "meal-prep", ["meal prep"])
-        assert "meal-prep" in get_canonical_tags_for_video(db_conn, "aaaaaaaaaa1")
-
 
 
 class TestInitWebappTables:
@@ -889,26 +850,6 @@ class TestCanonicalTagManagement:
         id2 = create_canonical_tag(db_conn, "guitar")
         assert id1 == id2
 
-    def test_get_canonical_tags_returns_only_canonical(self, db_conn):
-        create_canonical_tag(db_conn, "guitar")
-        result = get_canonical_tags(db_conn)
-        names = {t["name"] for t in result}
-        assert "guitar" in names
-        assert "thai food" not in names  # not canonical
-
-    def test_get_canonical_tags_includes_video_count(self, db_conn):
-        create_canonical_tag(db_conn, "guitar")
-        result = get_canonical_tags(db_conn)
-        guitar = next(t for t in result if t["name"] == "guitar")
-        assert guitar["video_count"] == 2
-
-    def test_get_canonical_tags_includes_aliases(self, db_conn):
-        tag_id = create_canonical_tag(db_conn, "guitar")
-        add_alias(db_conn, tag_id, "guitar lesson", "prefix")
-        result = get_canonical_tags(db_conn)
-        guitar = next(t for t in result if t["name"] == "guitar")
-        assert any(a["pattern"] == "guitar lesson" for a in guitar["aliases"])
-
     def test_add_alias_returns_id(self, db_conn):
         tag_id = create_canonical_tag(db_conn, "guitar")
         alias_id = add_alias(db_conn, tag_id, "guitar lesson", "prefix")
@@ -926,59 +867,6 @@ class TestCanonicalTagManagement:
         delete_alias(db_conn, alias_id)
         row = db_conn.execute("SELECT id FROM tag_aliases WHERE id=?", (alias_id,)).fetchone()
         assert row is None
-
-
-class TestLLMSuggestions:
-    _SUGGESTION = {"canonical": "guitar", "members": ["beginner guitar", "guitar lesson"],
-                   "confidence": "high", "is_noise": False}
-
-    def test_get_returns_empty_when_none(self, db_conn):
-        assert get_llm_suggestions(db_conn) == []
-
-    def test_is_stale_when_no_suggestions(self, db_conn):
-        assert is_llm_suggestion_cache_stale(db_conn, "abc123") is True
-
-    def test_save_and_get_roundtrip(self, db_conn):
-        save_llm_suggestions(db_conn, [self._SUGGESTION], "abc123")
-        result = get_llm_suggestions(db_conn)
-        assert len(result) == 1
-        assert result[0]["canonical"] == "guitar"
-        assert result[0]["members"] == ["beginner guitar", "guitar lesson"]
-        assert result[0]["confidence"] == "high"
-        assert result[0]["is_noise"] is False
-        assert "id" in result[0]
-
-    def test_save_clears_previous_suggestions(self, db_conn):
-        save_llm_suggestions(db_conn, [self._SUGGESTION], "hash1")
-        save_llm_suggestions(db_conn, [{"canonical": "cooking", "members": ["recipe"],
-                                         "confidence": "medium", "is_noise": False}], "hash2")
-        result = get_llm_suggestions(db_conn)
-        assert len(result) == 1
-        assert result[0]["canonical"] == "cooking"
-
-    def test_noise_suggestions_sorted_last(self, db_conn):
-        noise = {"canonical": "_noise", "members": ["#ad"], "confidence": "high", "is_noise": True}
-        save_llm_suggestions(db_conn, [noise, self._SUGGESTION], "h")
-        result = get_llm_suggestions(db_conn)
-        assert result[0]["is_noise"] is False
-        assert result[-1]["is_noise"] is True
-
-    def test_is_not_stale_when_hash_matches(self, db_conn):
-        save_llm_suggestions(db_conn, [self._SUGGESTION], "abc123")
-        assert is_llm_suggestion_cache_stale(db_conn, "abc123") is False
-
-    def test_is_stale_when_hash_differs(self, db_conn):
-        save_llm_suggestions(db_conn, [self._SUGGESTION], "abc123")
-        assert is_llm_suggestion_cache_stale(db_conn, "different") is True
-
-    def test_dismiss_removes_suggestion(self, db_conn):
-        save_llm_suggestions(db_conn, [self._SUGGESTION], "abc123")
-        suggestion_id = get_llm_suggestions(db_conn)[0]["id"]
-        dismiss_llm_suggestion(db_conn, suggestion_id)
-        assert get_llm_suggestions(db_conn) == []
-
-    def test_dismiss_unknown_id_is_noop(self, db_conn):
-        dismiss_llm_suggestion(db_conn, 9999)  # must not raise
 
 
 class TestHideVideo:
@@ -1061,223 +949,6 @@ class TestGetVideosStatusBatch:
 
     def test_empty_list_returns_empty(self, db_conn):
         assert get_videos_status_batch(db_conn, []) == {}
-
-
-class TestConfirmAndDismissSuggestion:
-    """Test the composite confirm_and_dismiss_suggestion function."""
-
-    def _seed_raw_tags(self, db_conn, tag_names, video_id=1):
-        """Helper to add raw (unclassified) tags to a video."""
-        for name in tag_names:
-            db_conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (name,))
-            db_conn.commit()
-            tag_row = db_conn.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()
-            db_conn.execute(
-                "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) VALUES (?, ?)",
-                (video_id, tag_row[0]),
-            )
-            db_conn.commit()
-
-    def test_creates_canonical_and_aliases_atomically(self, db_conn):
-        """Confirm and dismiss should create canonical, add aliases, and dismiss in one transaction."""
-        self._seed_raw_tags(db_conn, ["python", "py", "python3"])
-
-        confirm_and_dismiss_suggestion(
-            db_conn,
-            canonical_name="Python",
-            accepted_members=["python", "py", "python3"],
-            suggestion_id=1,  # dummy id
-            all_suggestion_members=["python", "py", "python3"],
-        )
-
-        # Canonical tag should exist
-        canonical = db_conn.execute(
-            "SELECT id FROM tags WHERE name = ? AND is_canonical = 1", ("python",)
-        ).fetchone()
-        assert canonical is not None
-
-        # Aliases should exist
-        aliases = db_conn.execute(
-            "SELECT pattern FROM tag_aliases WHERE canonical_tag_id = ?", (canonical[0],)
-        ).fetchall()
-        patterns = {a[0] for a in aliases}
-        assert patterns == {"python", "py", "python3"}
-
-    def test_removes_raw_tags_from_unclassified_list(self, db_conn):
-        """After confirm, the raw tags should not appear in unclassified list (aliased exclusion)."""
-        # Seed each tag to 2+ videos to meet min_videos threshold
-        self._seed_raw_tags(db_conn, ["python", "py", "python3"], video_id=1)
-        self._seed_raw_tags(db_conn, ["python", "py", "python3"], video_id=2)
-
-        # Before confirm, they should be in unclassified
-        tags_before, _ = get_unclassified_tags(db_conn)
-        names_before = {t["name"] for t in tags_before}
-        assert {"python", "py", "python3"}.issubset(names_before)
-
-        # Confirm the suggestion
-        confirm_and_dismiss_suggestion(
-            db_conn,
-            canonical_name="Python",
-            accepted_members=["python", "py", "python3"],
-            suggestion_id=1,
-            all_suggestion_members=["python", "py", "python3"],
-        )
-
-        # After confirm, raw tags should NOT be in unclassified (excluded by alias pattern check)
-        tags_after, _ = get_unclassified_tags(db_conn)
-        names_after = {t["name"] for t in tags_after}
-        assert not {"python", "py", "python3"}.intersection(names_after), \
-            f"Raw tags should be excluded after aliasing, but found: {names_after & {'python', 'py', 'python3'}}"
-
-    def test_records_rejections_for_non_accepted_members(self, db_conn):
-        """Members not accepted should be recorded as rejections."""
-        self._seed_raw_tags(db_conn, ["python", "py", "python3"])
-
-        confirm_and_dismiss_suggestion(
-            db_conn,
-            canonical_name="Python",
-            accepted_members=["python"],
-            suggestion_id=1,
-            all_suggestion_members=["python", "py", "python3"],
-        )
-
-        # Check rejections were recorded
-        rejections = db_conn.execute(
-            "SELECT member_tag FROM llm_suggestion_rejections WHERE canonical = ?",
-            ("python",),
-        ).fetchall()
-        rejected_tags = {r[0] for r in rejections}
-        assert rejected_tags == {"py", "python3"}
-
-    def test_dismisses_suggestion(self, db_conn):
-        """The suggestion should be deleted."""
-        # First, add a suggestion
-        save_llm_suggestions(
-            db_conn,
-            [{"canonical": "Python", "members": ["python", "py"], "confidence": "high"}],
-            "test-hash",
-        )
-        suggestions = db_conn.execute("SELECT id FROM llm_suggestions WHERE canonical = 'Python'").fetchall()
-        assert len(suggestions) == 1
-        suggestion_id = suggestions[0][0]
-
-        self._seed_raw_tags(db_conn, ["python", "py"])
-
-        confirm_and_dismiss_suggestion(
-            db_conn,
-            canonical_name="Python",
-            accepted_members=["python", "py"],
-            suggestion_id=suggestion_id,
-            all_suggestion_members=["python", "py"],
-        )
-
-        # Suggestion should be deleted
-        remaining = db_conn.execute(
-            "SELECT id FROM llm_suggestions WHERE id = ?", (suggestion_id,)
-        ).fetchone()
-        assert remaining is None
-
-    def test_manual_assignment_without_suggestion(self, db_conn):
-        """Manual assignment without a Smart Suggest should create aliases but not dismiss anything."""
-        self._seed_raw_tags(db_conn, ["srv strat"], video_id=1)
-        self._seed_raw_tags(db_conn, ["srv strat"], video_id=2)
-
-        # Manually assign "srv strat" to existing canonical "Python" (no suggestion_id)
-        confirm_and_dismiss_suggestion(
-            db_conn,
-            canonical_name="Python",
-            accepted_members=["srv strat"],
-            suggestion_id=None,  # No suggestion to dismiss
-            all_suggestion_members=["srv strat"],
-        )
-
-        # Aliases should be created
-        aliases = db_conn.execute(
-            "SELECT pattern FROM tag_aliases WHERE pattern = 'srv strat'"
-        ).fetchall()
-        assert len(aliases) == 1
-
-        # Raw tag should no longer appear in unclassified (excluded by alias pattern)
-        tags, _ = get_unclassified_tags(db_conn)
-        names = {t["name"] for t in tags}
-        assert "srv strat" not in names
-
-
-class TestAcceptNoiseAndDismissSuggestion:
-    """Test the composite accept_noise_and_dismiss_suggestion function."""
-
-    def _seed_raw_tags(self, db_conn, tag_names, video_id=1):
-        for name in tag_names:
-            db_conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (name,))
-            db_conn.commit()
-            tag_row = db_conn.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()
-            db_conn.execute(
-                "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) VALUES (?, ?)",
-                (video_id, tag_row[0]),
-            )
-            db_conn.commit()
-
-    def test_marks_tags_as_noise(self, db_conn):
-        """Accepted members should be marked as noise."""
-        self._seed_raw_tags(db_conn, ["spam", "junk", "invalid"])
-
-        accept_noise_and_dismiss_suggestion(
-            db_conn,
-            suggestion_id=1,
-            noise_members=["spam", "junk"],
-            rejected_members=["invalid"],
-        )
-
-        # Check tags are marked as noise
-        noise_tags = db_conn.execute(
-            "SELECT name FROM tags WHERE is_noise = 1 ORDER BY name"
-        ).fetchall()
-        noise_names = {t[0] for t in noise_tags}
-        assert {"spam", "junk"}.issubset(noise_names)
-
-    def test_records_rejections(self, db_conn):
-        """Non-accepted members should be recorded as rejections."""
-        self._seed_raw_tags(db_conn, ["spam", "junk", "invalid"])
-
-        accept_noise_and_dismiss_suggestion(
-            db_conn,
-            suggestion_id=1,
-            noise_members=["spam", "junk"],
-            rejected_members=["invalid"],
-        )
-
-        # Check rejections
-        rejections = db_conn.execute(
-            "SELECT member_tag FROM llm_suggestion_rejections WHERE canonical = '_noise'"
-        ).fetchall()
-        rejected = {r[0] for r in rejections}
-        assert rejected == {"invalid"}
-
-    def test_dismisses_suggestion(self, db_conn):
-        """The suggestion should be deleted."""
-        save_llm_suggestions(
-            db_conn,
-            [{"canonical": "Noise", "members": ["spam", "junk"], "confidence": "high", "is_noise": True}],
-            "test-hash",
-        )
-        suggestions = db_conn.execute("SELECT id FROM llm_suggestions WHERE is_noise = 1").fetchall()
-        assert len(suggestions) == 1
-        suggestion_id = suggestions[0][0]
-
-        self._seed_raw_tags(db_conn, ["spam", "junk"])
-
-        accept_noise_and_dismiss_suggestion(
-            db_conn,
-            suggestion_id=suggestion_id,
-            noise_members=["spam", "junk"],
-            rejected_members=[],
-        )
-
-        # Suggestion should be deleted
-        remaining = db_conn.execute(
-            "SELECT id FROM llm_suggestions WHERE id = ?", (suggestion_id,)
-        ).fetchone()
-        assert remaining is None
 
 
 class TestReorderWatchLater:
@@ -1652,20 +1323,6 @@ class TestUnwatchedFilterUsesIsWatched:
         assert "aaaaaaaaaa4" in ids
 
 
-class TestGetTagIdByName:
-    def test_returns_id_for_existing_tag(self, db_conn):
-        assert get_tag_id_by_name(db_conn, "guitar") == 1
-
-    def test_returns_none_for_unknown_tag(self, db_conn):
-        assert get_tag_id_by_name(db_conn, "does-not-exist") is None
-
-    def test_is_exact_not_partial(self, db_conn):
-        # the route deletes by this id, so a partial match would remove the
-        # wrong tag from the video
-        assert get_tag_id_by_name(db_conn, "guit") is None
-        assert get_tag_id_by_name(db_conn, "thai") is None
-
-
 class TestTagsAreComputedEverywhere:
     """A video whose only stored link is the YouTube tag 'guitar', which the Tag
     'strings' includes. Every reader must agree that it has the Tag."""
@@ -1700,9 +1357,7 @@ class TestTagsAreComputedEverywhere:
         assert "aaaaaaaaaa1" in self._ids(db_conn, search="guitar")
 
     def test_counts_and_filter_lists_include_it(self, db_conn, strings):
-        assert next(t for t in get_canonical_tags(db_conn) if t["name"] == "strings")["video_count"] == 2
         assert next(t for t in get_ungrouped_canonicals(db_conn) if t["name"] == "strings")["video_count"] == 2
-        assert "strings" in get_canonical_tags_for_filter(db_conn)
         assert get_canonical_tags_for_filter_grouped(db_conn) == [{"name": None, "tags": ["strings"]}]
 
     def test_a_hand_removal_drops_it_everywhere_but_youtube_tag_search(self, db_conn, strings):
@@ -1712,7 +1367,7 @@ class TestTagsAreComputedEverywhere:
         assert self._ids(db_conn, tag="strings") == {"aaaaaaaaaa3"}
         assert "aaaaaaaaaa1" not in self._ids(db_conn, search="strings")
         assert "aaaaaaaaaa1" in self._ids(db_conn, search="guitar")
-        assert next(t for t in get_canonical_tags(db_conn) if t["name"] == "strings")["video_count"] == 1
+        assert next(t for t in get_ungrouped_canonicals(db_conn) if t["name"] == "strings")["video_count"] == 1
 
 
 class TestHandEdits:
@@ -1735,7 +1390,8 @@ class TestHandEdits:
         alias = add_alias(db_conn, strings, "guitar")
         remove_video_tag(db_conn, self.V, strings)
         assert self._tags(db_conn) == []
-        edit_alias(db_conn, alias, "guit", "prefix")
+        delete_alias(db_conn, alias)
+        alias = add_alias(db_conn, strings, "guit", "prefix")
         assert self._tags(db_conn) == []
         delete_alias(db_conn, alias)
         add_alias(db_conn, strings, "guitar")
@@ -1780,7 +1436,7 @@ class TestHandEdits:
 
 
 class TestIncludesApplyImmediately:
-    def test_adding_editing_and_deleting_all_take_effect_both_ways(self, db_conn):
+    def test_adding_and_deleting_take_effect_at_once(self, db_conn):
         cuisine = create_canonical_tag(db_conn, "cuisine")
 
         def videos():
@@ -1788,8 +1444,6 @@ class TestIncludesApplyImmediately:
 
         alias = add_alias(db_conn, cuisine, "thai food")
         assert videos() == {"aaaaaaaaaa2", "aaaaaaaaaa4"}
-        edit_alias(db_conn, alias, "guitar", "exact")
-        assert videos() == {"aaaaaaaaaa1", "aaaaaaaaaa3"}
         delete_alias(db_conn, alias)
         assert videos() == set()
 
@@ -1797,14 +1451,6 @@ class TestIncludesApplyImmediately:
         first, second = create_canonical_tag(db_conn, "a"), create_canonical_tag(db_conn, "b")
         db_conn.execute("INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('Guitar', ?)", (first,))
         add_alias(db_conn, second, "guitar")
-        assert get_canonical_tags_for_video(db_conn, "aaaaaaaaaa1") == ["a"]
-
-    def test_an_include_cannot_be_edited_onto_one_that_exists(self, db_conn):
-        first, second = create_canonical_tag(db_conn, "a"), create_canonical_tag(db_conn, "b")
-        db_conn.execute("INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('Guitar', ?)", (first,))
-        alias = add_alias(db_conn, second, "thai food")
-        assert edit_alias(db_conn, alias, "guitar", "exact") is False
-        assert edit_alias(db_conn, alias, "Thai Food", "prefix") is True
         assert get_canonical_tags_for_video(db_conn, "aaaaaaaaaa1") == ["a"]
 
 
@@ -1823,7 +1469,7 @@ class TestMergeTags:
         add_alias(db_conn, source, "thai food")
         merge_tags(db_conn, source, target)
         assert [self._on(db_conn, n) for n in (1, 2, 3, 4)] == [["strings"]] * 4
-        assert [t["name"] for t in get_canonical_tags(db_conn)] == ["strings"]
+        assert get_tag_names(db_conn) == ["strings"]
         assert get_tags_for_video(db_conn, "aaaaaaaaaa1") == ["guitar"]
 
     def test_a_third_tag_that_includes_the_sources_name_keeps_it(self, db_conn, pair):
@@ -1891,7 +1537,7 @@ class TestMergeTags:
         for bad in (source, 2, 999):  # 2 is the YouTube tag 'thai food'
             with pytest.raises(ValueError):
                 merge_tags(db_conn, source, bad)
-        assert len(get_canonical_tags(db_conn)) == 2
+        assert len(get_tag_names(db_conn)) == 2
 
     def test_a_failure_part_way_changes_nothing(self, db_conn, pair):
         source, target = pair

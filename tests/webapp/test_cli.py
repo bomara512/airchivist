@@ -23,7 +23,7 @@ class TestWebappCLI:
         with patch("webapp.cli.create_app") as mock_app:
             mock_app.return_value.run = lambda **kw: None
             main(["--db", db_path])
-            mock_app.assert_called_once_with(db_path)
+            mock_app.assert_called_once_with(db_path, host="127.0.0.1")
 
     def test_default_host_and_port(self, tmp_path):
         db_path = make_db(tmp_path)

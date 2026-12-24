@@ -6,8 +6,8 @@ from webapp.db import (
     add_alias,
     add_video_tag,
     create_canonical_tag,
-    get_canonical_tags,
     get_canonical_tags_for_video,
+    get_tag_names,
     get_tags_for_video,
     remove_video_tag,
 )
@@ -131,7 +131,7 @@ class TestReviewOverlaps:
         return "\n".join(shown)
 
     def _tags(self, conn):
-        return {t["name"] for t in get_canonical_tags(conn)}
+        return set(get_tag_names(conn))
 
     def test_finds_each_pair(self, pairs):
         assert [(o.source, o.target) for o in find_overlaps(pairs)] == [

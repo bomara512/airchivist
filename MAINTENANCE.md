@@ -2,37 +2,29 @@
 
 ## How tags flow in
 
-1. A video is added (bookmarklet or crawler re-run). Its raw YouTube tags are stored verbatim.
-2. On add, `retroactive_apply` runs scoped to that video — any existing alias rules that match its raw tags immediately assign canonical tags. No action needed if the tags are already covered.
-3. New uncovered raw tags accumulate in the **unclassified pool** on `/tags`.
+1. A video is added (extension, bookmarklet or crawler). Its YouTube tags are stored as they are.
+2. It gets every Tag that includes one of those YouTube tags. Nothing needs running.
+3. YouTube tags that no Tag includes, on two or more videos, collect in **Unsorted** on `/tags`.
 
 ---
 
 ## The signal
 
-The pool count badge on the `/tags` page header shows how many unclassified tags with 2+ videos exist. When it grows after adding videos, work needs doing. Single-video tags are excluded — they're mostly publisher noise unique to one video.
+The number beside **Unsorted** on `/tags`. YouTube tags on only one video aren't counted; most mean nothing. To find the useful ones, open a Tag and look in **Could include**.
 
 ---
 
 ## Steady-state maintenance (small batches)
 
-Open `/tags`. Use whichever tool fits the batch size:
+Open `/tags`. For each YouTube tag in Unsorted:
 
-**Manual pool** — for a handful of obvious ones:
-1. Check one or more pills in the unclassified pool.
-2. Right-click any pill to see its associated video titles for context.
-3. The "Related to" strip appears with co-occurring tags pre-checked — trim any that don't belong.
-4. Type a canonical name (autocomplete shows existing ones) → **Assign selected**.
+- **Enter** accepts the AI's suggestion, **1**–**3** pick one of the Tags offered, and **/** finds another or makes a new one.
+- **I** ignores it, **S** skips it, **U** undoes the last action.
+- Tick several (shift-click for a range) to add them all to one Tag, or drag them onto it. Dropping them on a group heading makes a new Tag there.
 
-**Co-occurrence suggestions** — for discovering clusters:
-1. Check a pool tag. The "Related to" strip surfaces the tags that most often appear on the same videos.
-2. Check additional pool tags to merge their neighborhoods additively.
-3. Dismiss (×) any suggestions that don't belong, then assign.
+**Suggest Tags** asks the AI about the ones it hasn't seen (requires `ANTHROPIC_API_KEY`). It runs only when clicked.
 
-**Smart Suggest** — for LLM-driven proposals on the current pool:
-1. Click **Smart Suggest** (requires `ANTHROPIC_API_KEY`).
-2. Review the suggestion cards — edit the canonical name if needed, uncheck any members that don't fit.
-3. Click **Accept** on each card.
+To tidy one Tag, open it. **Included** lists its YouTube tags: every video with one of them has the Tag. **Could include** lists ones that might belong, and **Excluded** is what you turned down. **In two Tags** shows YouTube tags that another Tag also includes; moving one settles it.
 
 ---
 
@@ -60,29 +52,17 @@ The `suggest` command sends each tag with sample video titles so the LLM can dis
 
 ---
 
-## After creating new canonicals
+## Groups
 
-New canonicals from any path (pool, Smart Suggest, CLI apply) start:
-- With alias rules already attached and `retroactive_apply` already run.
-- **Ungrouped** — they won't appear under any `<optgroup>` in the filter select.
-
-To place them in groups:
-
-**Auto-assign** (requires `ANTHROPIC_API_KEY`): click **Auto-assign N ungrouped** in the Tag Groups header. One LLM call assigns all ungrouped canonicals. Check the results and remove any wrong placements with ×.
-
-**Manual**: use the "Add canonical…" dropdown on the relevant group card.
-
-When the API key is absent, the header shows "N ungrouped — set ANTHROPIC_API_KEY to auto-assign" as a reminder.
+New Tags are ungrouped unless you choose a group. Drag a Tag onto a group on `/tags`, or open it and pick one from the list. **Suggest groups** asks the AI to place the ungrouped ones (requires `ANTHROPIC_API_KEY`); one Undo reverses it.
 
 ---
 
 ## Per-video corrections
 
-If a canonical tag is wrong for a specific video (false positive from a broad alias):
-- Right-click the tag pill on the video card → **Remove from video**.
-- This removes only that video's association — the alias rule is unchanged.
-- The association will NOT be re-applied by "Re-apply all rules" unless you re-add the rule.
-- To fix the root cause, delete or narrow the alias on the canonical's card on `/tags`.
+Right-click a Tag on a video card to see which YouTube tag it comes from, and to remove it. Right-click the card to add a Tag or put back one you removed. These always win over what Tags include.
+
+If a Tag is wrong on many videos, choose **Open Tag**. Exclude the YouTube tag that causes it if it is never right, or tick the wrong videos and choose **Remove** if it sometimes is.
 
 ---
 
@@ -90,9 +70,8 @@ If a canonical tag is wrong for a specific video (false positive from a broad al
 
 | Concern | Location |
 |---|---|
-| Unclassified pool, Smart Suggest, canonical admin | `/tags` |
-| Tag groups and auto-assign | `/tags` (Tag Groups section) |
+| Sorting, Tags, groups | `/tags` |
+| Tags on one video | Right-click its card |
 | Bulk CLI categorization | `tools/tag_categorizer.py` |
-| Alias system design | `docs/superpowers/specs/2026-06-04-tag-distillation-v2-design.md` |
-| Per-video tag removal | Right-click pill on any video card |
-| Re-apply all alias rules | `/tags` → Re-apply all rules button |
+| How Tags are worked out | `plan-webapp.md`, `docs/adr/0001-compute-video-tags.md` |
+| What the words mean | `GLOSSARY.md` |

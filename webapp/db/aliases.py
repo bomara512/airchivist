@@ -44,19 +44,3 @@ def add_alias(conn: sqlite3.Connection, tag_id: int, pattern: str,
 def delete_alias(conn: sqlite3.Connection, alias_id: int) -> None:
     conn.execute("DELETE FROM tag_aliases WHERE id = ?", (alias_id,))
     conn.commit()
-
-
-def edit_alias(conn: sqlite3.Connection, alias_id: int, pattern: str, match_type: str) -> bool:
-    """False, changing nothing, if another include already has this pattern."""
-    pattern = pattern.strip().lower()
-    if conn.execute(
-        "SELECT 1 FROM tag_aliases WHERE LOWER(pattern) = ? AND match_type = ? AND id != ?",
-        (pattern, match_type, alias_id),
-    ).fetchone():
-        return False
-    conn.execute(
-        "UPDATE tag_aliases SET pattern = ?, match_type = ? WHERE id = ?",
-        (pattern, match_type, alias_id),
-    )
-    conn.commit()
-    return True

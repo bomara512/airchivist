@@ -4,6 +4,32 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-24
+
+### feature: a new tag page and card menus (tag redesign, stage 2)
+
+The old page put tag cards, groups, a pool of unsorted tags and AI suggestion cards on one
+long page, in words like "canonical" and "noise". It is replaced by one screen, chosen from
+three clickable prototypes: places on the left, YouTube tags in the middle, detail and
+videos on the right (`docs/superpowers/specs/2026-12-24-tag-page-design.md`).
+
+- Sort with the keyboard, buttons or dragging, one at a time or many, with one-step undo.
+- Each Tag shows what it includes, could include and excludes. Exclusions are remembered.
+- Open a Tag or a YouTube tag to see all its videos and why each has the Tag. Tick any to take
+  the Tag off just those, without changing what it includes.
+- Tags can be renamed and merged on the page, with the effect shown first.
+- Right-clicking a Tag on a card says which YouTube tag it comes from. Removed Tags can be put back.
+- An action is refused if another browser tab has changed the same thing since.
+- The AI is asked only when a button is clicked, and its answers are kept. The old stored
+  suggestions are dropped; suggestions turned down before become exclusions.
+- Other websites can't make the tag page change anything or spend AI credit.
+- The first start clears the Ignored mark from YouTube tags that a Tag includes. No video's
+  Tags change.
+
+- Pro: on a copy of the user's library the page opens in under 0.1 s.
+- Con: the page needs JavaScript, prefix and contains rules can no longer be made there, and
+  rename, merge and delete can't be undone.
+
 ## 2026-12-23
 
 ### change: a video's Tags are computed, and hand edits stick (tag redesign, stage 1)

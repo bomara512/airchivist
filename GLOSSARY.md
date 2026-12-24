@@ -13,12 +13,16 @@ A tag YouTube attached to a video (the creator's tags plus its category). It is 
 _Avoid_: Raw tag, yt-tag, unclassified tag
 
 **Includes**:
-A Tag's rule that a video with a given YouTube tag gets that Tag. A Tag "includes" each YouTube tag it covers, and always the one with its own name.
+A Tag's rule that every video with a certain YouTube tag has that Tag. A Tag "includes" each YouTube tag it covers, and always the one with its own name.
 _Avoid_: Alias, alias rule, pattern
 
 **Ignored**:
 A YouTube tag the user has marked as meaning nothing, so it is never offered for sorting.
 _Avoid_: Noise
+
+**Excluded**:
+A YouTube tag the user has said one particular Tag must not include, so it is never offered for that Tag again. Other Tags may still include it.
+_Avoid_: Rejected
 
 **Tag group**:
 A named bucket of Tags that organizes the filter. A Tag is in at most one Tag group.

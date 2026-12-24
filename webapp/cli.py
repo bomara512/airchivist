@@ -107,7 +107,7 @@ def main(args=None):
         _review_tag_overlaps(parsed.db, dry_run=parsed.dry_run)
         return
 
-    app = create_app(parsed.db)
+    app = create_app(parsed.db, host=parsed.host)
     app.run(host=parsed.host, port=parsed.port, debug=parsed.debug)
 
 

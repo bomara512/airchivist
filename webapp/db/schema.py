@@ -1,6 +1,35 @@
 import sqlite3
 
-from crawler.tag_model import drop_tag_views, ensure_tag_model
+from crawler.tag_model import drop_tag_views, ensure_tag_model, is_migration_applied
+
+_TAG_PAGE_MIGRATION = "tag_page"
+
+# Turned-down suggestions were kept as names, which a rename orphaned. Ones for a Tag that
+# no longer exists, or that has included the YouTube tag anyway since, are dropped. A
+# YouTube tag that gives videos a Tag isn't ignored, whatever its mark says.
+_TAG_PAGE_STEPS = [
+    """INSERT OR IGNORE INTO tag_exclusions (tag_id_fk, youtube_tag_id_fk)
+       SELECT t.id, y.id FROM llm_suggestion_rejections r
+         JOIN tags t ON t.name = LOWER(r.canonical) AND t.is_canonical = 1
+         JOIN tags y ON y.name = LOWER(r.member_tag) AND y.id != t.id
+        WHERE NOT EXISTS (SELECT 1 FROM tag_aliases a
+                           WHERE a.canonical_tag_id = t.id AND LOWER(a.pattern) = y.name)""",
+    """UPDATE tags SET is_noise = 0
+        WHERE is_noise = 1 AND (is_canonical = 1 OR name IN (SELECT LOWER(pattern) FROM tag_aliases))""",
+    "DROP TABLE llm_suggestion_rejections",
+    "DROP TABLE IF EXISTS llm_suggestions",
+]
+
+
+def _migrate_to_tag_page(conn: sqlite3.Connection) -> None:
+    if is_migration_applied(conn, _TAG_PAGE_MIGRATION):
+        return
+    # The oldest databases, and new ones, have no such table.
+    conn.execute("CREATE TABLE IF NOT EXISTS llm_suggestion_rejections (member_tag TEXT, canonical TEXT)")
+    with conn:
+        conn.execute("INSERT INTO one_off_migrations (name) VALUES (?)", (_TAG_PAGE_MIGRATION,))
+        for step in _TAG_PAGE_STEPS:
+            conn.execute(step)
 
 
 def init_webapp_tables(db_path: str) -> None:
@@ -31,21 +60,19 @@ def init_webapp_tables(db_path: str) -> None:
             tag_id_fk   INTEGER NOT NULL REFERENCES tags(id)   ON DELETE CASCADE,
             PRIMARY KEY (video_id_fk, tag_id_fk)
         );
-        CREATE TABLE IF NOT EXISTS llm_suggestions (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            canonical  TEXT    NOT NULL,
-            members    TEXT    NOT NULL,
-            confidence TEXT,
-            is_noise   BOOLEAN NOT NULL DEFAULT 0,
-            created_at TEXT    NOT NULL,
-            pool_hash  TEXT    NOT NULL
+        CREATE TABLE IF NOT EXISTS tag_exclusions (
+            tag_id_fk         INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            youtube_tag_id_fk INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (tag_id_fk, youtube_tag_id_fk)
         );
-        CREATE TABLE IF NOT EXISTS llm_suggestion_rejections (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            member_tag TEXT    NOT NULL,
-            canonical  TEXT    NOT NULL,
-            created_at TEXT    NOT NULL DEFAULT (datetime('now')),
-            UNIQUE(member_tag, canonical)
+        CREATE INDEX IF NOT EXISTS idx_tag_exclusions_youtube_tag ON tag_exclusions(youtube_tag_id_fk);
+        CREATE TABLE IF NOT EXISTS tag_suggestions (
+            youtube_tag_id_fk INTEGER PRIMARY KEY REFERENCES tags(id) ON DELETE CASCADE,
+            kind              TEXT    NOT NULL CHECK (kind IN ('tag', 'new', 'ignore', 'none')),
+            tag_id_fk         INTEGER REFERENCES tags(id) ON DELETE CASCADE,
+            new_name          TEXT,
+            created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
         );
         CREATE TABLE IF NOT EXISTS tag_groups (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -134,4 +161,7 @@ def init_webapp_tables(db_path: str) -> None:
 
     # Last, so the views see every column the steps above add.
     ensure_tag_model(conn)
-    conn.close()
+    try:
+        _migrate_to_tag_page(conn)
+    finally:
+        conn.close()

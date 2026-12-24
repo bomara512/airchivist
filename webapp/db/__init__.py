@@ -6,7 +6,6 @@ from crawler.models import FetchStatus, MatchType
 from webapp.db.aliases import (
     add_alias,
     delete_alias,
-    edit_alias,
     find_alias,
 )
 from webapp.db.channels import (
@@ -23,20 +22,10 @@ from webapp.db.groups import (
     delete_tag_group,
     get_tag_groups,
     get_ungrouped_canonicals,
-    remove_canonical_from_group,
+    new_tag_group,
+    rename_tag_group,
 )
 from webapp.db.schema import init_webapp_tables
-from webapp.db.suggestions import (
-    accept_noise_and_dismiss_suggestion,
-    confirm_and_dismiss_suggestion,
-    confirm_suggestion,
-    dismiss_llm_suggestion,
-    get_llm_suggestion_by_id,
-    get_llm_suggestions,
-    is_llm_suggestion_cache_stale,
-    record_suggestion_rejections,
-    save_llm_suggestions,
-)
 from webapp.db.tags import (
     add_video_tag,
     collapse_case_variants,
@@ -44,18 +33,13 @@ from webapp.db.tags import (
     create_tag,
     delete_tag,
     get_all_tags,
-    get_canonical_tags,
-    get_canonical_tags_for_filter,
     get_canonical_tags_for_filter_grouped,
     get_canonical_tags_for_video,
-    get_related_unclassified_tags,
-    get_tag_id_by_name,
+    get_tag_names,
     get_tags_for_video,
     get_unclassified_tags,
     get_video_titles_for_tag,
     link_youtube_tag,
-    mark_tag_noise,
-    mark_tags_noise_bulk,
     merge_tags,
     remove_video_tag,
 )
@@ -93,24 +77,20 @@ __all__ = [
     # re-exported from crawler
     "FetchStatus", "MatchType",
     # aliases
-    "add_alias", "delete_alias", "edit_alias", "find_alias",
+    "add_alias", "delete_alias", "find_alias",
 
     # groups
     "add_canonical_to_group", "create_tag_group", "delete_tag_group", "get_tag_groups",
-    "get_ungrouped_canonicals", "remove_canonical_from_group",
+    "get_ungrouped_canonicals", "new_tag_group", "rename_tag_group",
     # schema
     "init_webapp_tables",
-    # suggestions
-    "accept_noise_and_dismiss_suggestion", "confirm_and_dismiss_suggestion", "confirm_suggestion",
-    "dismiss_llm_suggestion", "get_llm_suggestion_by_id", "get_llm_suggestions",
-    "is_llm_suggestion_cache_stale", "record_suggestion_rejections", "save_llm_suggestions",
     # tags
     "add_video_tag", "collapse_case_variants", "create_canonical_tag", "create_tag",
-    "delete_tag", "get_all_tags", "get_canonical_tags", "get_canonical_tags_for_filter",
+    "delete_tag", "get_all_tags", 
     "get_canonical_tags_for_filter_grouped", "get_canonical_tags_for_video",
-    "get_related_unclassified_tags", "get_tag_id_by_name",
+    "get_tag_names",
     "get_tags_for_video", "get_unclassified_tags", "link_youtube_tag",
-    "get_video_titles_for_tag", "mark_tag_noise", "merge_tags", "mark_tags_noise_bulk", "remove_video_tag",
+    "get_video_titles_for_tag", "merge_tags", "remove_video_tag",
     # channels
     "get_all_channels", "get_channel", "upsert_channel", "get_bookmarked_channel",
     "get_channels_page", "count_channels",
