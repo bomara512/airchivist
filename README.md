@@ -19,7 +19,7 @@ Expect the commit history and docs to reflect this ongoing learning process.
 ## Features
 
 - Searchable, filterable video library (channel, tag, favorites, watch status, duration, date)
-- Tagging with tag groups, aliases, and optional AI-assisted suggestions
+- Tagging with tag groups, aliases, and optional AI-assisted suggestions; tags you set on a video by hand always stick
 - Watch Later queue with drag-to-reorder
 - Rediscover shelf — resurfaces videos you've forgotten about
 - Channel tracking, separate from individual videos
@@ -168,6 +168,21 @@ everything committed is inside the main file.
    if you ran the webapp on the default port above. No configuration needed unless you're
    using a different host/port, in which case set it via the extension's storage (see
    `extension/popup/popup.js` for the `airchivistUrl` key).
+
+## Upgrading a library from before 2026-12-23
+
+A video's tags used to be stored as copies and are now worked out from your tag rules.
+Convert an existing library once, right after updating and **before adding videos or
+changing any tag or rule**. Stop the webapp and back up the database first.
+
+```bash
+airchivist-web --db airchivist.db --migrate-computed-tags           # shows what it would do
+airchivist-web --db airchivist.db --migrate-computed-tags --apply
+```
+
+It checks that every video keeps exactly the tags it showed, and changes nothing if any
+would not. Optionally, `--review-tag-overlaps` then walks through tags whose name is also a
+rule of another tag, and merges or separates each pair. New libraries need neither.
 
 ## Optional: AI-assisted tag suggestions
 

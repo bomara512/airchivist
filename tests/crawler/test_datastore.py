@@ -4,10 +4,9 @@ from datetime import datetime
 
 import pytest
 
-from crawler.datastore import Datastore, apply_aliases
+from crawler.datastore import Datastore
 from crawler.models import Bookmark, ChannelMetadata, FetchStatus, VideoMetadata
-from webapp.db import init_webapp_tables
-from webapp.db.tags import remove_video_tag
+from webapp.db.tags import get_canonical_tags_for_video, remove_video_tag
 
 
 def _make_metadata(video_id="abc12345678", **kwargs):
@@ -794,70 +793,48 @@ class TestRefreshVideoDoesNotBlankAbsentFields:
         assert row["description"] is None
 
 
-class TestRefreshDoesNotResurrectRemovedTags:
-    """A refresh must never undo the user's own tag curation.
+class TestTagsFromIngest:
+    """Ingest stores YouTube tags and nothing else; a video's Tags follow from them. A
+    refresh stores neither, so it can never undo the user's own tag curation."""
 
-    Before the refresh existed, `_apply_yt_tags` and `apply_aliases` ran once
-    per video, at ingest. On every refresh they would re-add every link the user
-    had deliberately removed through the webapp — silently eroding hand-built
-    editorial state.
-    """
-
-    def _seed(self, tmp_path):
-        """A video carrying a raw yt-tag plus an alias rule onto a canonical tag."""
-        db_path = tmp_path / "t.db"
-        ds = Datastore(db_path)
-        init_webapp_tables(str(db_path))  # tag_aliases lives in the webapp schema
+    def _ingest(self, ds):
         ds.upsert_video(
-            VideoMetadata(
-                video_id="aaaaaaaaaa1",
-                url="https://www.youtube.com/watch?v=aaaaaaaaaa1",
-                title="Original Title",
-                fetch_status=FetchStatus.OK,
-                yt_tags=["guitar", "lesson"],
-            ),
-            Bookmark(url="https://www.youtube.com/watch?v=aaaaaaaaaa1", title="T"),
+            VideoMetadata(video_id="aaaaaaaaaa1", url="u", title="T", fetch_status=FetchStatus.OK,
+                          yt_tags=["Guitar", "lesson"]),
+            Bookmark(url="u", title="T"),
         )
-        canonical_id = ds.add_tag("stringed instruments")
-        ds._conn.execute(
-            "UPDATE tags SET is_canonical = 1 WHERE id = ?", (canonical_id,)
-        )
-        ds._conn.execute(
-            "INSERT INTO tag_aliases (pattern, match_type, canonical_tag_id) "
-            "VALUES ('guitar', 'exact', ?)",
-            (canonical_id,),
-        )
+
+    def _tag(self, ds):
+        tag_id = ds.add_tag("stringed instruments")
+        ds._conn.execute("UPDATE tags SET is_canonical = 1 WHERE id = ?", (tag_id,))
+        ds._conn.execute("INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('guitar', ?)", (tag_id,))
         ds._conn.commit()
-        apply_aliases(ds._conn, "aaaaaaaaaa1")
-        return ds, canonical_id
+        return tag_id
 
-    def _tag_id(self, ds, name):
-        return ds._conn.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()[0]
+    def test_a_new_video_gets_its_tags_without_a_stored_copy(self, tmp_path):
+        with Datastore(tmp_path / "t.db") as ds:
+            self._tag(ds)
+            self._ingest(ds)
+            assert sorted(ds.get_tags_for_video("aaaaaaaaaa1")) == ["guitar", "lesson"]
+            assert get_canonical_tags_for_video(ds._conn, "aaaaaaaaaa1") == ["stringed instruments"]
 
-    def test_a_removed_yt_tag_stays_removed(self, tmp_path):
-        ds, _ = self._seed(tmp_path)
-        with closing(ds):
-            remove_video_tag(ds._conn, "aaaaaaaaaa1", self._tag_id(ds, "lesson"))
-            assert "lesson" not in ds.get_tags_for_video("aaaaaaaaaa1")
+    def test_a_removed_tag_stays_removed_through_refresh_and_reingest(self, tmp_path):
+        with Datastore(tmp_path / "t.db") as ds:
+            tag_id = self._tag(ds)
+            self._ingest(ds)
+            remove_video_tag(ds._conn, "aaaaaaaaaa1", tag_id)
+            ds.refresh_video(VideoMetadata(video_id="aaaaaaaaaa1", url="u", title="T",
+                                           fetch_status=FetchStatus.OK, yt_tags=["guitar"]))
+            self._ingest(ds)
+            assert get_canonical_tags_for_video(ds._conn, "aaaaaaaaaa1") == []
 
-            ds.refresh_video(VideoMetadata(
-                video_id="aaaaaaaaaa1", url="u", title="Original Title",
-                fetch_status=FetchStatus.OK, yt_tags=["guitar", "lesson"],
-            ))
-            assert "lesson" not in ds.get_tags_for_video("aaaaaaaaaa1")
+    def test_a_refresh_adds_no_youtube_tags(self, tmp_path):
+        with Datastore(tmp_path / "t.db") as ds:
+            self._ingest(ds)
+            ds.refresh_video(VideoMetadata(video_id="aaaaaaaaaa1", url="u", title="T",
+                                           fetch_status=FetchStatus.OK, yt_tags=["guitar", "new"]))
+            assert "new" not in ds.get_tags_for_video("aaaaaaaaaa1")
 
-    def test_a_removed_alias_derived_canonical_tag_stays_removed(self, tmp_path):
-        ds, canonical_id = self._seed(tmp_path)
-        with closing(ds):
-            assert "stringed instruments" in ds.get_tags_for_video("aaaaaaaaaa1")
-            remove_video_tag(ds._conn, "aaaaaaaaaa1", canonical_id)
-            assert "stringed instruments" not in ds.get_tags_for_video("aaaaaaaaaa1")
-
-            ds.refresh_video(VideoMetadata(
-                video_id="aaaaaaaaaa1", url="u", title="Original Title",
-                fetch_status=FetchStatus.OK, yt_tags=["guitar", "lesson"],
-            ))
-            assert "stringed instruments" not in ds.get_tags_for_video("aaaaaaaaaa1")
 
 
 class TestUpsertVideoPreservesOnFailure:

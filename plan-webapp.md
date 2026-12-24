@@ -64,7 +64,8 @@ airchivist/
 | `videos.py` | Video CRUD, filtering, pagination, stats |
 | `tags.py` | Tag management, canonical tags, noise, aliases |
 | `groups.py` | Tag group CRUD and membership |
-| `aliases.py` | Alias engine: add, delete, cleanup, retroactive apply |
+| `aliases.py` | Includes (`tag_aliases` rows): add, edit, delete |
+| `tag_migration.py` | One-off conversion to computed Tags and the overlap review; run only by the CLI |
 | `suggestions.py` | LLM suggestion storage and retrieval |
 | `channels.py` | Channel CRUD and lookup |
 | `schema.py` | `init_webapp_tables` (creates/migrates all tables) |
@@ -80,7 +81,7 @@ repeat: `_video_pk(conn, video_id)` resolves a YouTube ID to the `videos.id`
 surrogate key (five call sites had their own copy), `_to_video_dicts(rows)`
 converts rows to dicts and normalizes a NULL `tags` column to `""` (four copies,
 two of which used subtly different spellings of the same check), and
-`_CANONICAL_TAGS_SELECT` / `_VIDEO_TAGS_JOIN` hold the canonical-tags
+`_TAGS_SELECT` / `_TAGS_JOIN` hold the canonical-tags
 `GROUP_CONCAT` + double `LEFT JOIN` that four list queries spell out. The `""`
 normalization matters because templates call `.split(",")` on `tags`.
 
@@ -118,11 +119,15 @@ def create_tag(conn, name: str) -> int
 
 def get_tag_id_by_name(conn, name: str) -> int | None   # exact match, not prefix/contains
 
-def delete_tag(conn, tag_id: int) -> None
+def delete_tag(conn, tag_id: int) -> None           # stops it being a Tag; never deletes the row, which is also a YouTube tag
 
-def add_video_tag(conn, video_id: str, tag_id: int) -> None
+def merge_tags(conn, source_id: int, target_id: int) -> None   # target takes over includes, name, hand edits
 
-def remove_video_tag(conn, video_id: str, tag_id: int) -> None
+def add_video_tag(conn, video_id: str, tag_id: int) -> None      # hand edit; ValueError if not a Tag
+
+def link_youtube_tag(conn, video_id: str, name: str) -> None      # record a YouTube tag
+
+def remove_video_tag(conn, video_id: str, tag_id: int) -> None   # hand edit
 
 def hide_video(conn, video_id: str) -> None
 def unhide_video(conn, video_id: str) -> None
@@ -175,7 +180,7 @@ Both allow-lists — plus `_FETCH_STATUS_CLAUSES` — live next to `_build_where
 The `search` filter matches against three sources, all using word-prefix regex (`\bterm`, case-insensitive):
 1. `v.title`
 2. `v.description`
-3. Tag names associated with the video (via `video_tags` → `tags`)
+3. The video's YouTube tags (`video_tags`) and its Tags (`video_tag_computed`)
 
 So searching a tag name surfaces every video carrying that tag even if the word appears in no title or description. A fourth source — per-tag keywords, via a `tag_keywords` table — was removed on 2026-09-25: the table's only UI had been deleted, so nothing could write a row and the join could never match. Matching is word-prefix — "prik" will not match "pa**prik**a" (mid-word) but will match "prikling". This requires a Python `regexp` function registered on each SQLite connection via `conn.create_function("regexp", 2, _regexp)` in `app.py`'s `before_request` and in the test fixture's `_make_db`.
 
@@ -288,13 +293,25 @@ This is transparent to the user — the click feels like a direct link — while
 
 2. **Matching by name**: `_build_where`'s `search` clause matches a term against `tags.name` (alongside title and description) with a word-prefix regex, so a tag's name makes every video carrying it findable. Two earlier attempts at a richer keyword layer are both gone: a standalone `keyword_matcher` module that *grouped* videos by keyword (deleted 2026-09-24, no callers, superseded by aliases + LLM suggestions), and a `tag_keywords` table that fed *search* (deleted 2026-09-25 — its editing UI had been removed, leaving no way to write a row, so the search join could never match). Aliases now carry the "several spellings mean one tag" job those were reaching for.
 
-3. **Manual override**: The `video_tags` table stores manually confirmed tag associations. The UI offers a "Tag this video" button that opens a modal listing all defined tags.
+### How a video's Tags are worked out
+
+Vocabulary: `GLOSSARY.md`. Decision: `docs/adr/0001-compute-video-tags.md`. The code, schema and today's page still say canonical (Tag), alias (include), noise (Ignored) and raw or unclassified (YouTube tag, Unsorted); the UI wording changes in stage 2 of the tag redesign.
+
+A video's Tags are computed, not stored: the Tags that include any of its YouTube tags, plus those added by hand, minus those removed by hand. `crawler/tag_model.py` holds the one definition, the `video_tag_computed` view. **Read a video's Tags from that view, never from `video_tags`**, which holds YouTube tags only.
+
+- `video_tag_includes` (the view beneath it) has a row per YouTube tag that gives a video a Tag. `via_tag_id` names that YouTube tag, so the UI can say why a Tag is there. Filter on `tag_id_fk` or `video_id_fk` directly, not on a joined name, or SQLite works out the whole library first.
+- A Tag and the YouTube tag of the same name share one `tags` row, so a Tag always includes its own name. For the same reason, nothing may delete a `tags` row to delete a Tag (`delete_tag`, `merge_tags`).
+- `video_tag_edits` holds hand edits. They win over includes whenever either was made. `add_video_tag` / `remove_video_tag` store one only when it overrules the includes, so undoing an edit leaves nothing behind.
+- There is no apply step: adding, editing or deleting an include changes every affected video at once. The "Re-apply all rules" button and `/tags/retroactive` were removed 2026-12-23.
+- `ensure_tag_model` replaces a view whose stored SQL differs from the code's, so a change to a view reaches existing databases. It runs last in `init_webapp_tables`: SQLite refuses to rename a column while a view names one that doesn't exist yet.
+- Cost, on a copy of the user's library (3,046 videos, 5,443 includes): the main page went from about 30 ms to 100 ms, and search from 175 ms to 310 ms. Accepted for a local app. The three match types are separate branches of the view because one OR'd join made it four times slower.
+- 181 YouTube tags are included by two Tags, because some includes were saved with capitals. Both Tags still apply; choosing is left to stage 2. `insert_alias` no longer allows new ones.
 
 ### Tag Management UI Flow
 
 - **Define tags**: `/tags` page lets the user promote a tag name to canonical and attach alias patterns to it.
 - **Grouped views**: the main list's `?group=channel` and `?group=tag` partition the current page in Python (see "Main View" above). Tag grouping keys off each video's canonical tags, not keyword matching; videos with no canonical tag land in an "Untagged" group.
-- **Manual tagging**: POST `/videos/<video_id>/tags/add` with form field `tag_name` (creates the canonical tag if needed); POST `/videos/<video_id>/tags/remove` with `tag_name`.
+- **Manual tagging**: POST `/videos/<video_id>/tags/add` with form field `tag_name` (creates the canonical tag if needed; recorded as a hand edit); POST `/videos/<video_id>/tags/remove` with `tag_name`.
 
 ### Removed: `tag_keywords`
 
@@ -364,11 +381,10 @@ All routes are defined in `webapp/routes.py` and registered as a blueprint named
 | GET | `/` | Main view: card grid with filter controls; returns `_video_container.html` partial when `HX-Request` header is present |
 | GET | `/visit/<video_id>` | Record a view, redirect to YouTube URL |
 | GET/POST | `/tags` | Canonical tags admin: create canonical, view/manage aliases, unclassified tag pool, LLM suggestions |
-| POST | `/tags/<tag_id>/alias` | Add alias rule to a canonical; runs retroactive apply for that alias only |
+| POST | `/tags/<tag_id>/alias` | Add an include to a Tag; takes effect on every video at once |
 | POST | `/tags/<tag_id>/alias/<alias_id>/delete` | Delete an alias rule |
-| POST | `/tags/<tag_id>/alias/<alias_id>/edit` | Update alias pattern/match_type; runs retroactive apply for the updated alias |
-| POST | `/tags/retroactive` | Re-apply all alias rules to all videos |
-| POST | `/tags/suggest/confirm` | Accept LLM suggestion group: create canonical, add aliases, retroactive apply |
+| POST | `/tags/<tag_id>/alias/<alias_id>/edit` | Update an include's pattern/match_type; takes effect at once |
+| POST | `/tags/suggest/confirm` | Accept an LLM suggestion group: create the canonical and add its aliases |
 | POST | `/tags/llm/suggest` | Trigger LLM suggestion generation |
 | POST | `/tags/llm/suggest/<id>/dismiss` | Dismiss a single LLM suggestion card |
 | POST | `/videos/<id>/mark-watched` | Calls `record_visit` without redirecting; 404 if video not found; returns 204 |
@@ -670,6 +686,8 @@ Options:
   --port PORT   Port to listen on (default: 5000)
   --debug       Enable Flask debug mode (auto-reload)
   --normalize-tags  Merge case-duplicate tags and exit (one-time admin)
+  --migrate-computed-tags [--apply]  Convert stored Tag links to computed Tags and exit (one-time; dry run without --apply)
+  --review-tag-overlaps [--dry-run]  Merge or separate Tags whose name another Tag includes, one by one, and exit
   -h, --help    Show this message and exit
 
 Exit codes:

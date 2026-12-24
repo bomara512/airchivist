@@ -21,10 +21,10 @@ from webapp.db import (
     add_video,
     add_video_tag,
     create_canonical_tag,
-    create_tag,
     create_tag_group,
     hide_video,
     init_webapp_tables,
+    link_youtube_tag,
     set_favorite,
     set_watched,
     upsert_channel,
@@ -235,9 +235,8 @@ def seed_tags(conn: sqlite3.Connection) -> None:
             add_video_tag(conn, video_id, tag_id)
 
     for tag_name, video_ids in UNCLASSIFIED_TAG_VIDEOS.items():
-        tag_id = create_tag(conn, tag_name)
         for video_id in video_ids:
-            add_video_tag(conn, video_id, tag_id)
+            link_youtube_tag(conn, video_id, tag_name)
 
 
 def seed_engagement(conn: sqlite3.Connection) -> None:

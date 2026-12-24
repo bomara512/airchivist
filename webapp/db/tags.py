@@ -1,5 +1,6 @@
 import sqlite3
 
+from webapp.db.aliases import insert_alias
 from webapp.db.groups import get_tag_groups
 
 
@@ -42,13 +43,12 @@ def get_tags_for_video(conn: sqlite3.Connection, video_id: str) -> list[str]:
 
 
 def get_canonical_tags_for_video(conn: sqlite3.Connection, video_id: str) -> list[str]:
-    """Same as get_tags_for_video, but filtered to canonical tags only —
-    matches what _video_card.html actually displays."""
+    """The video's Tags, as its card shows them. get_tags_for_video is its YouTube tags."""
     rows = conn.execute("""
         SELECT t.name FROM tags t
-        JOIN video_tags vt ON vt.tag_id_fk = t.id
+        JOIN video_tag_computed vt ON vt.tag_id_fk = t.id
         JOIN videos v ON v.id = vt.video_id_fk
-        WHERE v.video_id = ? AND t.is_canonical = 1
+        WHERE v.video_id = ?
     """, (video_id,)).fetchall()
     return [r[0] for r in rows]
 
@@ -63,34 +63,112 @@ def create_tag(conn: sqlite3.Connection, name: str) -> int:
     return _inserted_id(cursor)
 
 
+def _stop_being_a_tag(conn: sqlite3.Connection, tag_id: int) -> None:
+    """Never deletes the row: it is also the YouTube tag of that name, and deleting it
+    would take that YouTube tag off every video."""
+    conn.execute("DELETE FROM tag_aliases WHERE canonical_tag_id = ?", (tag_id,))
+    conn.execute("DELETE FROM video_tag_edits WHERE tag_id_fk = ?", (tag_id,))
+    conn.execute("DELETE FROM tag_group_members WHERE canonical_tag_id = ?", (tag_id,))
+    conn.execute("UPDATE tags SET is_canonical = 0 WHERE id = ?", (tag_id,))
+
+
 def delete_tag(conn: sqlite3.Connection, tag_id: int) -> None:
-    conn.execute("DELETE FROM video_tags WHERE tag_id_fk = ?", (tag_id,))
-    conn.execute("DELETE FROM tags WHERE id = ?", (tag_id,))
+    """Delete a Tag with its includes and hand edits. Its YouTube tags become unsorted."""
+    _stop_being_a_tag(conn, tag_id)
+    conn.commit()
+
+
+def merge_tags(conn: sqlite3.Connection, source_id: int, target_id: int) -> None:
+    """Fold one Tag into another, which takes over its includes, name and hand edits.
+
+    A third Tag that also includes the source's name keeps it, so no video loses that Tag.
+    If only the third Tag includes it, the target can't, and merging is refused.
+    """
+    names = dict(conn.execute(
+        "SELECT id, name FROM tags WHERE is_canonical = 1 AND id IN (?, ?)", (source_id, target_id)
+    ).fetchall())
+    if len(names) != 2:
+        raise ValueError("merging needs two different Tags")
+    source_name = names[source_id]
+    owners = conn.execute(
+        "SELECT a.canonical_tag_id, t.name FROM tag_aliases a JOIN tags t ON t.id = a.canonical_tag_id "
+        "WHERE a.match_type = 'exact' AND LOWER(a.pattern) = ?", (source_name,),
+    ).fetchall()
+    if owners and not {source_id, target_id} & {o[0] for o in owners}:
+        raise ValueError(f"'{owners[0][1]}' already includes '{source_name}'; settle that first")
+    with conn:  # all or nothing
+        # A video that shows the target keeps showing it, so hand-removing the source from
+        # that video must not carry over. Decided first, while both still are Tags.
+        conn.execute("""
+            DELETE FROM video_tag_edits
+             WHERE tag_id_fk = ? AND kind = 'removed' AND video_id_fk IN
+                   (SELECT video_id_fk FROM video_tag_computed WHERE tag_id_fk = ?)
+        """, (source_id, target_id))
+        conn.execute(
+            "UPDATE OR IGNORE video_tag_edits SET tag_id_fk = ? WHERE tag_id_fk = ?",
+            (target_id, source_id),
+        )
+        conn.execute(
+            "UPDATE tag_aliases SET canonical_tag_id = ? WHERE canonical_tag_id = ?",
+            (target_id, source_id),
+        )
+        # Both may have had the same include, differing in case.
+        conn.execute("""
+            DELETE FROM tag_aliases WHERE canonical_tag_id = ? AND id NOT IN (
+                SELECT MIN(id) FROM tag_aliases WHERE canonical_tag_id = ?
+                 GROUP BY LOWER(pattern), match_type)
+        """, (target_id, target_id))
+        insert_alias(conn, target_id, source_name)
+        conn.execute("""
+            INSERT INTO tag_group_members (group_id, canonical_tag_id)
+            SELECT group_id, ? FROM tag_group_members
+             WHERE canonical_tag_id = ?
+               AND NOT EXISTS (SELECT 1 FROM tag_group_members WHERE canonical_tag_id = ?)
+             LIMIT 1
+        """, (target_id, source_id, target_id))
+        _stop_being_a_tag(conn, source_id)
+
+
+def _record_hand_edit(conn: sqlite3.Connection, video_id: str, tag_id: int, *, shown: bool) -> None:
+    video = conn.execute("SELECT id FROM videos WHERE video_id = ?", (video_id,)).fetchone()
+    if not video:
+        return
+    pair = (video[0], tag_id)
+    conn.execute("DELETE FROM video_tag_edits WHERE video_id_fk = ? AND tag_id_fk = ?", pair)
+    # What do the includes say on their own? An edit is only needed to overrule them.
+    given = conn.execute(
+        "SELECT 1 FROM video_tag_includes WHERE video_id_fk = ? AND tag_id_fk = ?", pair
+    ).fetchone() is not None
+    if given != shown:
+        conn.execute(
+            "INSERT INTO video_tag_edits (video_id_fk, tag_id_fk, kind) VALUES (?, ?, ?)",
+            (*pair, "added" if shown else "removed"),
+        )
     conn.commit()
 
 
 def add_video_tag(conn: sqlite3.Connection, video_id: str, tag_id: int) -> None:
-    video_row = conn.execute(
-        "SELECT id FROM videos WHERE video_id = ?", (video_id,)
-    ).fetchone()
-    if not video_row:
-        return
-    conn.execute(
-        "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) VALUES (?, ?)",
-        (video_row[0], tag_id),
-    )
-    conn.commit()
+    """Show a Tag on one video, by hand. For a video's YouTube tags use link_youtube_tag."""
+    tag = conn.execute("SELECT is_canonical FROM tags WHERE id = ?", (tag_id,)).fetchone()
+    if not tag or not tag[0]:
+        raise ValueError(f"not a Tag: {tag_id}")
+    _record_hand_edit(conn, video_id, tag_id, shown=True)
 
 
 def remove_video_tag(conn: sqlite3.Connection, video_id: str, tag_id: int) -> None:
-    video_row = conn.execute(
-        "SELECT id FROM videos WHERE video_id = ?", (video_id,)
-    ).fetchone()
-    if not video_row:
+    """Stop showing a Tag on one video, by hand. Sticks whatever the includes say later."""
+    _record_hand_edit(conn, video_id, tag_id, shown=False)
+
+
+def link_youtube_tag(conn: sqlite3.Connection, video_id: str, name: str) -> None:
+    """Record that YouTube tagged a video with `name`."""
+    name = name.strip().lower()
+    if not name:
         return
     conn.execute(
-        "DELETE FROM video_tags WHERE video_id_fk = ? AND tag_id_fk = ?",
-        (video_row[0], tag_id),
+        "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) "
+        "SELECT id, ? FROM videos WHERE video_id = ?",
+        (create_tag(conn, name), video_id),
     )
     conn.commit()
 
@@ -142,7 +220,7 @@ def get_related_unclassified_tags(
           AND t2.id != t1.id
           AND t2.is_canonical = 0
           AND t2.is_noise = 0
-          AND t2.name NOT IN (SELECT pattern FROM tag_aliases)
+          AND t2.name NOT IN (SELECT LOWER(pattern) FROM tag_aliases)
         GROUP BY t2.id, t2.name
         ORDER BY shared DESC, t2.name COLLATE NOCASE ASC
         LIMIT ?
@@ -179,7 +257,7 @@ def get_canonical_tags_for_filter(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute("""
         SELECT t.name
         FROM tags t
-        JOIN video_tags vt ON vt.tag_id_fk = t.id
+        JOIN video_tag_computed vt ON vt.tag_id_fk = t.id
         WHERE t.is_canonical = 1
         GROUP BY t.id, t.name
         ORDER BY t.name
@@ -192,7 +270,7 @@ def get_canonical_tags_for_filter_grouped(conn: sqlite3.Connection) -> list[dict
     all_canonical = conn.execute("""
         SELECT t.id, t.name
         FROM tags t
-        JOIN video_tags vt ON vt.tag_id_fk = t.id
+        JOIN video_tag_computed vt ON vt.tag_id_fk = t.id
         WHERE t.is_canonical = 1
         GROUP BY t.id, t.name
         ORDER BY t.name
@@ -222,7 +300,7 @@ def get_canonical_tags(conn: sqlite3.Connection) -> list[dict]:
     tags = conn.execute("""
         SELECT t.id, t.name, COUNT(DISTINCT vt.video_id_fk) as video_count
         FROM tags t
-        LEFT JOIN video_tags vt ON vt.tag_id_fk = t.id
+        LEFT JOIN video_tag_computed vt ON vt.tag_id_fk = t.id
         WHERE t.is_canonical = 1
         GROUP BY t.id, t.name
         ORDER BY t.name
@@ -300,6 +378,10 @@ def collapse_case_variants(conn: sqlite3.Connection) -> int:
                 INSERT OR IGNORE INTO tag_group_members (group_id, canonical_tag_id)
                 SELECT group_id, ? FROM tag_group_members WHERE canonical_tag_id = ?
             """, (winner_id, loser_id))
+            conn.execute(
+                "UPDATE OR IGNORE video_tag_edits SET tag_id_fk = ? WHERE tag_id_fk = ?",
+                (winner_id, loser_id),
+            )
             conn.execute("DELETE FROM tags WHERE id = ?", (loser_id,))
             deleted += 1
 

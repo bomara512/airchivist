@@ -7,39 +7,46 @@ from crawler.models import ChannelMetadata
 from webapp.db import (
     accept_noise_and_dismiss_suggestion,
     add_alias,
-    add_alias_and_apply,
+    add_canonical_to_group,
     add_video_tag,
-    apply_aliases,
+    collapse_case_variants,
     confirm_and_dismiss_suggestion,
     confirm_suggestion,
     count_channels,
     count_videos,
     create_canonical_tag,
     create_tag,
+    create_tag_group,
     delete_alias,
     delete_tag,
     dismiss_llm_suggestion,
-    edit_alias_and_apply,
+    edit_alias,
     get_all_channels,
     get_all_tags,
     get_all_videos,
     get_bookmarked_channel,
     get_canonical_tags,
+    get_canonical_tags_for_filter,
+    get_canonical_tags_for_filter_grouped,
+    get_canonical_tags_for_video,
     get_channel,
     get_channels_page,
     get_llm_suggestions,
     get_stats,
+    get_tag_groups,
     get_tag_id_by_name,
     get_tags_for_video,
     get_unclassified_tags,
+    get_ungrouped_canonicals,
     get_video_by_id,
     get_video_channel_names,
     get_videos_status_batch,
     init_webapp_tables,
     is_llm_suggestion_cache_stale,
+    link_youtube_tag,
+    merge_tags,
     record_visit,
     remove_video_tag,
-    retroactive_apply,
     save_llm_suggestions,
     set_watched,
     upsert_channel,
@@ -77,6 +84,7 @@ class TestGetAllVideos:
         assert len(rows) == 2
 
     def test_filters_by_tag(self, db_conn):
+        create_canonical_tag(db_conn, "guitar")
         rows = get_all_videos(db_conn, tag="guitar")
         assert len(rows) == 2
         titles = {r["title"] for r in rows}
@@ -535,35 +543,21 @@ class TestCreateTag:
 
 
 class TestDeleteTag:
-    def test_removes_tag(self, db_conn):
-        delete_tag(db_conn, 1)
-        row = db_conn.execute("SELECT id FROM tags WHERE id=1").fetchone()
-        assert row is None
+    """A Tag shares its row with the YouTube tag of the same name, so deleting the Tag
+    must not delete that."""
 
-    def test_removes_video_tag_associations(self, db_conn):
-        delete_tag(db_conn, 1)
-        count = db_conn.execute(
-            "SELECT COUNT(*) FROM video_tags WHERE tag_id_fk=1"
-        ).fetchone()[0]
-        assert count == 0
+    def test_it_stops_being_a_tag_but_the_youtube_tag_stays(self, db_conn):
+        guitar = create_canonical_tag(db_conn, "guitar")
+        add_alias(db_conn, guitar, "thai food")
+        remove_video_tag(db_conn, "aaaaaaaaaa1", guitar)
+        add_canonical_to_group(db_conn, create_tag_group(db_conn, "Music"), guitar)
+        delete_tag(db_conn, guitar)
+        assert get_canonical_tags(db_conn) == []
+        assert get_canonical_tags_for_video(db_conn, "aaaaaaaaaa3") == []
+        assert get_tags_for_video(db_conn, "aaaaaaaaaa1") == ["guitar"]
+        for table in ("tag_aliases", "video_tag_edits", "tag_group_members"):
+            assert db_conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
 
-
-class TestVideoTagAssociations:
-    def test_add_video_tag(self, db_conn):
-        add_video_tag(db_conn, "aaaaaaaaaa5", 1)
-        tags = get_tags_for_video(db_conn, "aaaaaaaaaa5")
-        assert "guitar" in tags
-
-    def test_add_video_tag_is_idempotent(self, db_conn):
-        add_video_tag(db_conn, "aaaaaaaaaa1", 1)
-        add_video_tag(db_conn, "aaaaaaaaaa1", 1)
-        count = db_conn.execute("SELECT COUNT(*) FROM video_tags").fetchone()[0]
-        assert count == 4  # original seed count
-
-    def test_remove_video_tag(self, db_conn):
-        remove_video_tag(db_conn, "aaaaaaaaaa1", 1)
-        tags = get_tags_for_video(db_conn, "aaaaaaaaaa1")
-        assert "guitar" not in tags
 
 
 class TestGetCanonicalTagsForVideo:
@@ -579,71 +573,6 @@ class TestGetCanonicalTagsForVideo:
         add_video_tag(db_conn, "aaaaaaaaaa1", canonical_id)
         tags = get_canonical_tags_for_video(db_conn, "aaaaaaaaaa1")
         assert tags == ["music"]
-
-
-class TestApplyAliases:
-    def _add_canonical(self, db_conn, name):
-        db_conn.execute("INSERT INTO tags (name, is_canonical) VALUES (?, 1)", (name,))
-        db_conn.commit()
-        return db_conn.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()[0]
-
-    def _add_alias(self, db_conn, pattern, canonical_id, match_type="exact"):
-        db_conn.execute(
-            "INSERT INTO tag_aliases (pattern, match_type, canonical_tag_id) VALUES (?, ?, ?)",
-            (pattern, match_type, canonical_id),
-        )
-        db_conn.commit()
-
-    def test_exact_match_adds_canonical_tag(self, db_conn):
-        cid = self._add_canonical(db_conn, "string instrument")
-        self._add_alias(db_conn, "guitar", cid)
-        apply_aliases(db_conn, "aaaaaaaaaa1")  # aaaaaaaaaa1 is tagged "guitar"
-        assert "string instrument" in get_tags_for_video(db_conn, "aaaaaaaaaa1")
-
-    def test_prefix_match_adds_canonical_tag(self, db_conn):
-        cid = self._add_canonical(db_conn, "thai cuisine")
-        self._add_alias(db_conn, "thai", cid, match_type="prefix")
-        apply_aliases(db_conn, "aaaaaaaaaa2")  # aaaaaaaaaa2 is tagged "thai food"
-        assert "thai cuisine" in get_tags_for_video(db_conn, "aaaaaaaaaa2")
-
-    def test_contains_match_adds_canonical_tag(self, db_conn):
-        cid = self._add_canonical(db_conn, "thai cuisine")
-        self._add_alias(db_conn, "food", cid, match_type="contains")
-        apply_aliases(db_conn, "aaaaaaaaaa2")  # "thai food" contains "food"
-        assert "thai cuisine" in get_tags_for_video(db_conn, "aaaaaaaaaa2")
-
-    def test_no_match_makes_no_change(self, db_conn):
-        cid = self._add_canonical(db_conn, "coding")
-        self._add_alias(db_conn, "python", cid)
-        tags_before = set(get_tags_for_video(db_conn, "aaaaaaaaaa1"))
-        apply_aliases(db_conn, "aaaaaaaaaa1")
-        assert set(get_tags_for_video(db_conn, "aaaaaaaaaa1")) == tags_before
-
-    def test_is_idempotent(self, db_conn):
-        cid = self._add_canonical(db_conn, "string instrument")
-        self._add_alias(db_conn, "guitar", cid)
-        apply_aliases(db_conn, "aaaaaaaaaa1")
-        apply_aliases(db_conn, "aaaaaaaaaa1")
-        count = db_conn.execute(
-            "SELECT COUNT(*) FROM video_tags vt "
-            "JOIN tags t ON t.id = vt.tag_id_fk "
-            "WHERE t.name = 'string instrument'"
-        ).fetchone()[0]
-        assert count == 1
-
-    def test_unknown_video_id_does_nothing(self, db_conn):
-        apply_aliases(db_conn, "doesnotexist")  # must not raise
-
-    def test_matching_is_case_insensitive(self, db_conn):
-        cid = self._add_canonical(db_conn, "string instrument")
-        self._add_alias(db_conn, "GUITAR", cid)
-        apply_aliases(db_conn, "aaaaaaaaaa1")
-        assert "string instrument" in get_tags_for_video(db_conn, "aaaaaaaaaa1")
-
-    def test_no_alias_rules_makes_no_change(self, db_conn):
-        tags_before = set(get_tags_for_video(db_conn, "aaaaaaaaaa1"))
-        apply_aliases(db_conn, "aaaaaaaaaa1")
-        assert set(get_tags_for_video(db_conn, "aaaaaaaaaa1")) == tags_before
 
 
 class TestGetUnclassifiedTags:
@@ -717,7 +646,7 @@ class TestConfirmSuggestion:
         ).fetchone()
         assert alias is not None
 
-    def test_applies_retroactively(self, db_conn):
+    def test_gives_the_tag_to_existing_videos(self, db_conn):
         db_conn.execute("INSERT OR IGNORE INTO tags (name) VALUES ('meal prep')")
         db_conn.commit()
         tag_row = db_conn.execute("SELECT id FROM tags WHERE name='meal prep'").fetchone()
@@ -726,24 +655,9 @@ class TestConfirmSuggestion:
             (tag_row[0],),
         )
         db_conn.commit()
-        count = confirm_suggestion(db_conn, "meal-prep", ["meal prep"])
-        assert count >= 1
-        assert "meal-prep" in get_tags_for_video(db_conn, "aaaaaaaaaa1")
+        confirm_suggestion(db_conn, "meal-prep", ["meal prep"])
+        assert "meal-prep" in get_canonical_tags_for_video(db_conn, "aaaaaaaaaa1")
 
-    def test_returns_count_of_new_associations(self, db_conn):
-        db_conn.execute("INSERT OR IGNORE INTO tags (name) VALUES ('guitar lesson')")
-        db_conn.commit()
-        tag_row = db_conn.execute("SELECT id FROM tags WHERE name='guitar lesson'").fetchone()
-        # Associate with both guitar videos
-        db_conn.execute(
-            "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) VALUES (1, ?)", (tag_row[0],)
-        )
-        db_conn.execute(
-            "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) VALUES (3, ?)", (tag_row[0],)
-        )
-        db_conn.commit()
-        count = confirm_suggestion(db_conn, "guitar-lessons", ["guitar lesson"])
-        assert count == 2
 
 
 class TestInitWebappTables:
@@ -1012,49 +926,6 @@ class TestCanonicalTagManagement:
         delete_alias(db_conn, alias_id)
         row = db_conn.execute("SELECT id FROM tag_aliases WHERE id=?", (alias_id,)).fetchone()
         assert row is None
-
-
-class TestRetroactiveApply:
-    def _setup_canonical(self, db_conn, tag_name, pattern, match_type="exact"):
-        tag_id = create_canonical_tag(db_conn, tag_name)
-        alias_id = add_alias(db_conn, tag_id, pattern, match_type)
-        return tag_id, alias_id
-
-    def test_applies_exact_rule_to_all_videos(self, db_conn):
-        tag_id, alias_id = self._setup_canonical(db_conn, "string instrument", "guitar")
-        count = retroactive_apply(db_conn, alias_id)
-        assert count == 2  # aaaaaaaaaa1 and aaaaaaaaaa3 are tagged guitar
-        assert "string instrument" in get_tags_for_video(db_conn, "aaaaaaaaaa1")
-        assert "string instrument" in get_tags_for_video(db_conn, "aaaaaaaaaa3")
-
-    def test_applies_prefix_rule_to_all_videos(self, db_conn):
-        tag_id, alias_id = self._setup_canonical(db_conn, "thai cuisine", "thai", "prefix")
-        retroactive_apply(db_conn, alias_id)
-        assert "thai cuisine" in get_tags_for_video(db_conn, "aaaaaaaaaa2")
-        assert "thai cuisine" in get_tags_for_video(db_conn, "aaaaaaaaaa4")
-
-    def test_applies_contains_rule_to_all_videos(self, db_conn):
-        tag_id, alias_id = self._setup_canonical(db_conn, "food content", "food", "contains")
-        retroactive_apply(db_conn, alias_id)
-        assert "food content" in get_tags_for_video(db_conn, "aaaaaaaaaa2")
-
-    def test_applies_all_rules_when_no_id_given(self, db_conn):
-        tag_id1, _ = self._setup_canonical(db_conn, "string instrument", "guitar")
-        tag_id2, _ = self._setup_canonical(db_conn, "thai cuisine", "thai", "prefix")
-        retroactive_apply(db_conn)
-        assert "string instrument" in get_tags_for_video(db_conn, "aaaaaaaaaa1")
-        assert "thai cuisine" in get_tags_for_video(db_conn, "aaaaaaaaaa2")
-
-    def test_returns_count_of_new_associations(self, db_conn):
-        tag_id, alias_id = self._setup_canonical(db_conn, "string instrument", "guitar")
-        count = retroactive_apply(db_conn, alias_id)
-        assert count == 2
-
-    def test_is_idempotent(self, db_conn):
-        tag_id, alias_id = self._setup_canonical(db_conn, "string instrument", "guitar")
-        retroactive_apply(db_conn, alias_id)
-        count2 = retroactive_apply(db_conn, alias_id)
-        assert count2 == 0
 
 
 class TestLLMSuggestions:
@@ -1407,64 +1278,6 @@ class TestAcceptNoiseAndDismissSuggestion:
             "SELECT id FROM llm_suggestions WHERE id = ?", (suggestion_id,)
         ).fetchone()
         assert remaining is None
-
-
-class TestAddAliasAndApply:
-    """Test the composite add_alias_and_apply function."""
-
-    def test_creates_alias_and_links_videos(self, db_conn):
-        """add_alias_and_apply should create alias and retroactively link videos."""
-        # Create a canonical tag
-        tag_id = create_canonical_tag(db_conn, "Python")
-
-        # Create a raw tag "py" and link to video
-        db_conn.execute("INSERT INTO tags (name) VALUES ('py')")
-        db_conn.commit()
-        raw_tag = db_conn.execute("SELECT id FROM tags WHERE name = 'py'").fetchone()
-        db_conn.execute(
-            "INSERT INTO video_tags (video_id_fk, tag_id_fk) VALUES (1, ?)", (raw_tag[0],)
-        )
-        db_conn.commit()
-
-        # Add alias "py" -> "python" canonical and apply
-        count = add_alias_and_apply(db_conn, tag_id, "py", "exact")
-
-        assert count == 1  # One video-tag association created
-        # Verify the video is now linked to the canonical tag
-        linked = db_conn.execute(
-            "SELECT video_id_fk FROM video_tags WHERE video_id_fk = 1 AND tag_id_fk = ?",
-            (tag_id,),
-        ).fetchone()
-        assert linked is not None
-
-
-class TestEditAliasAndApply:
-    """Test the composite edit_alias_and_apply function."""
-
-    def test_updates_alias_and_reapplies(self, db_conn):
-        """edit_alias_and_apply should update the pattern and retroactively apply."""
-        tag_id = create_canonical_tag(db_conn, "Python")
-        alias_id = add_alias(db_conn, tag_id, "py", "exact")
-
-        # Create raw tag "py3" and link to video
-        db_conn.execute("INSERT INTO tags (name) VALUES ('py3')")
-        db_conn.commit()
-        raw_tag = db_conn.execute("SELECT id FROM tags WHERE name = 'py3'").fetchone()
-        db_conn.execute(
-            "INSERT INTO video_tags (video_id_fk, tag_id_fk) VALUES (1, ?)", (raw_tag[0],)
-        )
-        db_conn.commit()
-
-        # Edit the alias from "py" to "py3" and reapply
-        count = edit_alias_and_apply(db_conn, alias_id, "py3", "exact")
-
-        assert count == 1  # One video-tag association created
-        # Verify the video is linked to canonical
-        linked = db_conn.execute(
-            "SELECT video_id_fk FROM video_tags WHERE video_id_fk = 1 AND tag_id_fk = ?",
-            (tag_id,),
-        ).fetchone()
-        assert linked is not None
 
 
 class TestReorderWatchLater:
@@ -1851,3 +1664,250 @@ class TestGetTagIdByName:
         # wrong tag from the video
         assert get_tag_id_by_name(db_conn, "guit") is None
         assert get_tag_id_by_name(db_conn, "thai") is None
+
+
+class TestTagsAreComputedEverywhere:
+    """A video whose only stored link is the YouTube tag 'guitar', which the Tag
+    'strings' includes. Every reader must agree that it has the Tag."""
+
+    @pytest.fixture
+    def strings(self, db_conn):
+        tag_id = create_canonical_tag(db_conn, "strings")
+        add_alias(db_conn, tag_id, "guitar")
+        return tag_id
+
+    def _remove(self, conn, tag_id):
+        conn.execute(
+            "INSERT INTO video_tag_edits (video_id_fk, tag_id_fk, kind) VALUES (1, ?, 'removed')",
+            (tag_id,),
+        )
+
+    def _ids(self, conn, **filters):
+        return {v["video_id"] for v in get_all_videos(conn, **filters)}
+
+    def test_the_card_shows_it(self, db_conn, strings):
+        by_id = {v["video_id"]: v["tags"] for v in get_all_videos(db_conn)}
+        assert by_id["aaaaaaaaaa1"] == "strings"
+        assert by_id["aaaaaaaaaa2"] == ""
+
+    def test_the_filter_finds_it(self, db_conn, strings):
+        assert self._ids(db_conn, tag="strings") == {"aaaaaaaaaa1", "aaaaaaaaaa3"}
+        assert count_videos(db_conn, tag="strings") == 2
+
+    def test_search_finds_it_by_tag_and_by_youtube_tag(self, db_conn, strings):
+        db_conn.execute("UPDATE videos SET title = 'x', description = 'x'")
+        assert "aaaaaaaaaa1" in self._ids(db_conn, search="strings")
+        assert "aaaaaaaaaa1" in self._ids(db_conn, search="guitar")
+
+    def test_counts_and_filter_lists_include_it(self, db_conn, strings):
+        assert next(t for t in get_canonical_tags(db_conn) if t["name"] == "strings")["video_count"] == 2
+        assert next(t for t in get_ungrouped_canonicals(db_conn) if t["name"] == "strings")["video_count"] == 2
+        assert "strings" in get_canonical_tags_for_filter(db_conn)
+        assert get_canonical_tags_for_filter_grouped(db_conn) == [{"name": None, "tags": ["strings"]}]
+
+    def test_a_hand_removal_drops_it_everywhere_but_youtube_tag_search(self, db_conn, strings):
+        self._remove(db_conn, strings)
+        db_conn.execute("UPDATE videos SET title = 'x', description = 'x'")
+        assert {v["video_id"]: v["tags"] for v in get_all_videos(db_conn)}["aaaaaaaaaa1"] == ""
+        assert self._ids(db_conn, tag="strings") == {"aaaaaaaaaa3"}
+        assert "aaaaaaaaaa1" not in self._ids(db_conn, search="strings")
+        assert "aaaaaaaaaa1" in self._ids(db_conn, search="guitar")
+        assert next(t for t in get_canonical_tags(db_conn) if t["name"] == "strings")["video_count"] == 1
+
+
+class TestHandEdits:
+    """Adding or removing a Tag on one video is recorded as a hand edit, and wins over
+    whatever the includes say, whenever they were made."""
+
+    V = "aaaaaaaaaa1"  # carries the YouTube tag 'guitar'
+
+    @pytest.fixture
+    def strings(self, db_conn):
+        return create_canonical_tag(db_conn, "strings")
+
+    def _tags(self, conn, video_id=V):
+        return get_canonical_tags_for_video(conn, video_id)
+
+    def _edits(self, conn):
+        return [r[0] for r in conn.execute("SELECT kind FROM video_tag_edits")]
+
+    def test_a_removed_tag_survives_every_later_include_change(self, db_conn, strings):
+        alias = add_alias(db_conn, strings, "guitar")
+        remove_video_tag(db_conn, self.V, strings)
+        assert self._tags(db_conn) == []
+        edit_alias(db_conn, alias, "guit", "prefix")
+        assert self._tags(db_conn) == []
+        delete_alias(db_conn, alias)
+        add_alias(db_conn, strings, "guitar")
+        assert self._tags(db_conn) == []
+        assert self._tags(db_conn, "aaaaaaaaaa3") == ["strings"]  # only that one video
+
+    def test_an_added_tag_shows_and_leaves_youtube_tags_alone(self, db_conn, strings):
+        before = db_conn.execute("SELECT COUNT(*) FROM video_tags").fetchone()[0]
+        add_video_tag(db_conn, self.V, strings)
+        add_video_tag(db_conn, self.V, strings)
+        assert self._tags(db_conn) == ["strings"]
+        assert self._edits(db_conn) == ["added"]
+        assert db_conn.execute("SELECT COUNT(*) FROM video_tags").fetchone()[0] == before
+
+    def test_removing_an_added_tag_that_an_include_also_gives_hides_it(self, db_conn, strings):
+        """Deleting only the 'added' edit would leave the include showing it."""
+        add_video_tag(db_conn, self.V, strings)
+        add_alias(db_conn, strings, "guitar")
+        remove_video_tag(db_conn, self.V, strings)
+        assert self._tags(db_conn) == []
+
+    def test_removing_then_adding_back_leaves_no_edit(self, db_conn, strings):
+        add_alias(db_conn, strings, "guitar")
+        remove_video_tag(db_conn, self.V, strings)
+        add_video_tag(db_conn, self.V, strings)
+        assert self._tags(db_conn) == ["strings"]
+        assert self._edits(db_conn) == []
+
+    def test_adding_then_removing_leaves_no_edit(self, db_conn, strings):
+        add_video_tag(db_conn, self.V, strings)
+        remove_video_tag(db_conn, self.V, strings)
+        assert self._edits(db_conn) == []
+
+    def test_only_a_tag_can_be_added(self, db_conn):
+        with pytest.raises(ValueError):
+            add_video_tag(db_conn, self.V, create_tag(db_conn, "just a youtube tag"))
+
+    def test_an_unknown_video_is_ignored(self, db_conn, strings):
+        add_video_tag(db_conn, "doesnotexist", strings)
+        remove_video_tag(db_conn, "doesnotexist", strings)
+        assert self._edits(db_conn) == []
+
+
+class TestIncludesApplyImmediately:
+    def test_adding_editing_and_deleting_all_take_effect_both_ways(self, db_conn):
+        cuisine = create_canonical_tag(db_conn, "cuisine")
+
+        def videos():
+            return {v["video_id"] for v in get_all_videos(db_conn, tag="cuisine")}
+
+        alias = add_alias(db_conn, cuisine, "thai food")
+        assert videos() == {"aaaaaaaaaa2", "aaaaaaaaaa4"}
+        edit_alias(db_conn, alias, "guitar", "exact")
+        assert videos() == {"aaaaaaaaaa1", "aaaaaaaaaa3"}
+        delete_alias(db_conn, alias)
+        assert videos() == set()
+
+    def test_a_youtube_tag_saved_with_capitals_is_not_included_twice(self, db_conn):
+        first, second = create_canonical_tag(db_conn, "a"), create_canonical_tag(db_conn, "b")
+        db_conn.execute("INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('Guitar', ?)", (first,))
+        add_alias(db_conn, second, "guitar")
+        assert get_canonical_tags_for_video(db_conn, "aaaaaaaaaa1") == ["a"]
+
+    def test_an_include_cannot_be_edited_onto_one_that_exists(self, db_conn):
+        first, second = create_canonical_tag(db_conn, "a"), create_canonical_tag(db_conn, "b")
+        db_conn.execute("INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('Guitar', ?)", (first,))
+        alias = add_alias(db_conn, second, "thai food")
+        assert edit_alias(db_conn, alias, "guitar", "exact") is False
+        assert edit_alias(db_conn, alias, "Thai Food", "prefix") is True
+        assert get_canonical_tags_for_video(db_conn, "aaaaaaaaaa1") == ["a"]
+
+
+class TestMergeTags:
+    # Videos 1 and 3 carry the YouTube tag 'guitar'; 2 and 4 carry 'thai food'.
+
+    @pytest.fixture
+    def pair(self, db_conn):
+        return create_canonical_tag(db_conn, "guitar"), create_canonical_tag(db_conn, "strings")
+
+    def _on(self, conn, n):
+        return get_canonical_tags_for_video(conn, f"aaaaaaaaaa{n}")
+
+    def test_the_target_takes_over_the_sources_includes_and_name(self, db_conn, pair):
+        source, target = pair
+        add_alias(db_conn, source, "thai food")
+        merge_tags(db_conn, source, target)
+        assert [self._on(db_conn, n) for n in (1, 2, 3, 4)] == [["strings"]] * 4
+        assert [t["name"] for t in get_canonical_tags(db_conn)] == ["strings"]
+        assert get_tags_for_video(db_conn, "aaaaaaaaaa1") == ["guitar"]
+
+    def test_a_third_tag_that_includes_the_sources_name_keeps_it(self, db_conn, pair):
+        """Two Tags can include one YouTube tag when the includes differ in case. Merging
+        must not take the third Tag off videos without saying so."""
+        source, target = pair
+        add_alias(db_conn, target, "guitar")
+        third = create_canonical_tag(db_conn, "third")
+        db_conn.execute("INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('Guitar', ?)", (third,))
+        merge_tags(db_conn, source, target)
+        assert sorted(self._on(db_conn, 1)) == ["strings", "third"]
+
+    def test_it_refuses_when_only_a_third_tag_includes_the_sources_name(self, db_conn, pair):
+        source, target = pair
+        add_alias(db_conn, create_canonical_tag(db_conn, "third"), "guitar")
+        with pytest.raises(ValueError, match="third"):
+            merge_tags(db_conn, source, target)
+        assert sorted(self._on(db_conn, 1)) == ["guitar", "third"]
+
+    def test_an_include_both_tags_had_is_left_once(self, db_conn, pair):
+        source, target = pair
+        add_alias(db_conn, target, "thai food")
+        db_conn.execute("INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('Thai Food', ?)", (source,))
+        merge_tags(db_conn, source, target)
+        patterns = [r[0].lower() for r in db_conn.execute("SELECT pattern FROM tag_aliases")]
+        assert sorted(patterns) == ["guitar", "thai food"]
+
+    def test_hand_edits_move(self, db_conn, pair):
+        source, target = pair
+        remove_video_tag(db_conn, "aaaaaaaaaa1", source)
+        add_video_tag(db_conn, "aaaaaaaaaa2", source)
+        merge_tags(db_conn, source, target)
+        assert self._on(db_conn, 1) == []
+        assert self._on(db_conn, 2) == ["strings"]
+
+    def test_the_targets_own_edit_wins(self, db_conn, pair):
+        source, target = pair
+        add_alias(db_conn, target, "thai food")
+        add_video_tag(db_conn, "aaaaaaaaaa2", source)
+        remove_video_tag(db_conn, "aaaaaaaaaa2", target)
+        merge_tags(db_conn, source, target)
+        assert self._on(db_conn, 2) == []
+
+    def test_removing_the_source_by_hand_does_not_hide_a_target_already_shown(self, db_conn, pair):
+        source, target = pair
+        db_conn.execute("INSERT INTO tags (name) VALUES ('banjo')")
+        link_youtube_tag(db_conn, "aaaaaaaaaa1", "banjo")
+        add_alias(db_conn, target, "banjo")
+        remove_video_tag(db_conn, "aaaaaaaaaa1", source)
+        assert self._on(db_conn, 1) == ["strings"]
+        merge_tags(db_conn, source, target)
+        assert self._on(db_conn, 1) == ["strings"]
+
+    @pytest.mark.parametrize("target_group, expected", [(None, "Music"), ("Other", "Other")])
+    def test_the_group_passes_only_to_an_ungrouped_target(self, db_conn, pair, target_group, expected):
+        source, target = pair
+        add_canonical_to_group(db_conn, create_tag_group(db_conn, "Music"), source)
+        if target_group:
+            add_canonical_to_group(db_conn, create_tag_group(db_conn, target_group), target)
+        merge_tags(db_conn, source, target)
+        assert [g["name"] for g in get_tag_groups(db_conn) if g["members"]] == [expected]
+
+    def test_refuses_itself_and_anything_that_is_not_a_tag(self, db_conn, pair):
+        source, _ = pair
+        for bad in (source, 2, 999):  # 2 is the YouTube tag 'thai food'
+            with pytest.raises(ValueError):
+                merge_tags(db_conn, source, bad)
+        assert len(get_canonical_tags(db_conn)) == 2
+
+    def test_a_failure_part_way_changes_nothing(self, db_conn, pair):
+        source, target = pair
+        add_alias(db_conn, source, "thai food")
+        db_conn.execute("""CREATE TRIGGER boom BEFORE UPDATE OF is_canonical ON tags
+                           BEGIN SELECT RAISE(ABORT, 'boom'); END""")
+        with pytest.raises(sqlite3.IntegrityError):
+            merge_tags(db_conn, source, target)
+        assert self._on(db_conn, 2) == ["guitar"]
+        assert self._on(db_conn, 1) == ["guitar"]
+
+
+def test_collapsing_case_variants_keeps_hand_edits(db_conn):
+    winner = create_canonical_tag(db_conn, "folk")
+    loser = db_conn.execute("INSERT INTO tags (name, is_canonical) VALUES ('Folk', 1)").lastrowid
+    add_video_tag(db_conn, "aaaaaaaaaa2", loser)
+    collapse_case_variants(db_conn)
+    assert get_canonical_tags_for_video(db_conn, "aaaaaaaaaa2") == ["folk"]
+    assert winner == db_conn.execute("SELECT id FROM tags WHERE name = 'folk'").fetchone()[0]

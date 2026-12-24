@@ -5,8 +5,8 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from crawler.datastore import apply_aliases
 from crawler.models import FetchStatus
+from webapp.db.tags import link_youtube_tag
 from webapp.timeutil import as_utc
 
 ALLOWED_SORT_COLUMNS = frozenset({
@@ -39,13 +39,12 @@ _FETCH_STATUS_CLAUSES = {
     "error": "v.fetch_status = 'error'",
 }
 
-# Shared SQL for "a video row plus its canonical tag names". Every query using
-# these GROUPs BY v.id, so GROUP_CONCAT collapses the joined tag rows into one
-# comma-separated column — NULL when the video has no canonical tags, which
-# _to_video_dicts normalizes to "".
-_CANONICAL_TAGS_SELECT = "GROUP_CONCAT(CASE WHEN t.is_canonical = 1 THEN t.name ELSE NULL END) AS tags"
-_VIDEO_TAGS_JOIN = """
-        LEFT JOIN video_tags vt ON vt.video_id_fk = v.id
+# Shared SQL for "a video row plus its Tag names". Every query using these GROUPs
+# BY v.id, so GROUP_CONCAT collapses the joined rows into one comma-separated
+# column — NULL when the video has no Tags, which _to_video_dicts normalizes to "".
+_TAGS_SELECT = "GROUP_CONCAT(t.name) AS tags"
+_TAGS_JOIN = """
+        LEFT JOIN video_tag_computed vt ON vt.video_id_fk = v.id
         LEFT JOIN tags t ON t.id = vt.tag_id_fk
 """
 
@@ -85,18 +84,22 @@ def _build_where(*, channel=None, tag=None, search=None, favorites_only=False,
         params.append(channel)
     if tag:
         clauses.append(
-            "v.id IN (SELECT vt.video_id_fk FROM video_tags vt "
-            "JOIN tags t ON t.id = vt.tag_id_fk WHERE t.name = ?)"
+            "v.id IN (SELECT video_id_fk FROM video_tag_computed "
+            "WHERE tag_id_fk = (SELECT id FROM tags WHERE name = ?))"
         )
         params.append(tag)
     if search:
         pattern = r'\b' + re.escape(search)
         clauses.append(
             "(REGEXP(?, v.title) OR REGEXP(?, v.description)"
+            # YouTube tags as well as Tags: a search may name either.
             " OR v.id IN (SELECT vt.video_id_fk FROM video_tags vt"
+            "             JOIN tags t ON t.id = vt.tag_id_fk"
+            "             WHERE t.is_canonical = 0 AND REGEXP(?, t.name))"
+            " OR v.id IN (SELECT vt.video_id_fk FROM video_tag_computed vt"
             "             JOIN tags t ON t.id = vt.tag_id_fk WHERE REGEXP(?, t.name)))"
         )
-        params.extend([pattern, pattern, pattern])
+        params.extend([pattern] * 4)
     if favorites_only:
         clauses.append("v.is_favorite = 1")
     if unwatched_only:
@@ -170,9 +173,9 @@ def get_all_videos(
         order_sql = f"v.is_watched ASC, {order_sql}"
 
     sql = f"""
-        SELECT v.*, {_CANONICAL_TAGS_SELECT}
+        SELECT v.*, {_TAGS_SELECT}
         FROM videos v
-        {_VIDEO_TAGS_JOIN}
+        {_TAGS_JOIN}
         {where_sql}
         GROUP BY v.id
         ORDER BY {order_sql}
@@ -328,21 +331,8 @@ def add_video(
     ))
     conn.commit()
 
-    pk = _video_pk(conn, video_id)
-    if pk is not None and yt_tags:
-        for name in yt_tags:
-            name = name.strip().lower()
-            if not name:
-                continue
-            conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (name,))
-            tag_row = conn.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()
-            conn.execute(
-                "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) VALUES (?, ?)",
-                (pk, tag_row[0]),
-            )
-        conn.commit()
-
-    apply_aliases(conn, video_id)
+    for name in yt_tags or []:
+        link_youtube_tag(conn, video_id, name)
 
 
 def hide_video(conn: sqlite3.Connection, video_id: str) -> None:
@@ -389,9 +379,9 @@ def get_hidden_videos(
     # No fetch_status filter here, unlike _build_where: a video you archived
     # should stay visible on the Archived page even if its metadata fetch failed.
     sql = f"""
-        SELECT v.*, {_CANONICAL_TAGS_SELECT}
+        SELECT v.*, {_TAGS_SELECT}
         FROM videos v
-        {_VIDEO_TAGS_JOIN}
+        {_TAGS_JOIN}
         WHERE v.is_hidden = 1
         GROUP BY v.id
         ORDER BY v.{sort_by} {sort_dir}
@@ -467,9 +457,9 @@ def get_current_rediscover_shelf(conn: sqlite3.Connection) -> dict[str, Any]:
                -- mid-shelf; omit this and the card silently sees Jinja Undefined
                -- and the app goes on recommending a dead video.
                v.fetch_status,
-               {_CANONICAL_TAGS_SELECT}
+               {_TAGS_SELECT}
         FROM videos v
-        {_VIDEO_TAGS_JOIN}
+        {_TAGS_JOIN}
         WHERE v.video_id IN ({placeholders})
         GROUP BY v.id
     """, video_ids).fetchall()
@@ -554,10 +544,10 @@ def get_watch_later_queue(conn: sqlite3.Connection) -> list[dict]:
                -- _video_card.html needs this column or it fails open.
                v.fetch_status,
                v.date_last_viewed, wl.position, wl.added_at AS queue_added_at,
-               {_CANONICAL_TAGS_SELECT}
+               {_TAGS_SELECT}
         FROM watch_later wl
         JOIN videos v ON v.id = wl.video_id_fk
-        {_VIDEO_TAGS_JOIN}
+        {_TAGS_JOIN}
         GROUP BY v.id
         ORDER BY wl.position ASC
     """).fetchall()

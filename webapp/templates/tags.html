@@ -9,14 +9,12 @@
       <input name="name" placeholder="New canonical tag…" autocomplete="off" required>
       <button type="submit">Create</button>
     </form>
-    <form method="post" action="{{ url_for('main.tags_retroactive') }}">
-      <button type="submit" class="secondary-btn">Re-apply all rules</button>
-    </form>
-    {% if request.args.get('applied') is not none %}
-    <span class="applied-notice">{{ request.args.get('applied') }} new association(s) created.</span>
-    {% endif %}
   </div>
 </div>
+
+{% if taken %}
+<p class="error-notice">Not saved: '{{ taken }}' already belongs to '{{ taken_by or 'another tag' }}'.</p>
+{% endif %}
 
 {% if unclassified_tags %}
 <section class="tag-pool-section">
@@ -45,7 +43,7 @@
   </div>
 
   {% if llm_error %}
-  <div class="llm-error">
+  <div class="error-notice">
     {% if llm_error == 'unavailable' %}
       Smart Suggest is unavailable — check that the anthropic package is installed and ANTHROPIC_API_KEY is set.
     {% elif llm_error == 'request_failed' %}

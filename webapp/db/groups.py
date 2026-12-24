@@ -34,7 +34,7 @@ def get_ungrouped_canonicals(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute("""
         SELECT t.id, t.name, COUNT(DISTINCT vt.video_id_fk) as video_count
         FROM tags t
-        LEFT JOIN video_tags vt ON vt.tag_id_fk = t.id
+        LEFT JOIN video_tag_computed vt ON vt.tag_id_fk = t.id
         WHERE t.is_canonical = 1
           AND t.id NOT IN (SELECT canonical_tag_id FROM tag_group_members)
         GROUP BY t.id, t.name

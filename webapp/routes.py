@@ -198,9 +198,6 @@ def api_add():
     if meta.fetch_status != FetchStatus.OK:
         return {"status": ApiStatus.ERROR, "error": meta.fetch_error or "fetch failed"}
 
-    video_row = _db.get_video_by_id(g.db, video_id)
-    if video_row:
-        _db.retroactive_apply(g.db, video_id=video_row["id"])
     _db.record_visit(g.db, video_id)
     return {"status": ApiStatus.ADDED, "title": meta.title}
 
@@ -278,6 +275,8 @@ def tags():
         llm_stale=llm_stale,
         llm_suggestions=llm_suggestions,
         llm_error=request.args.get("llm_error"),
+        taken=request.args.get("taken"),
+        taken_by=request.args.get("taken_by"),
         assigned_groups=request.args.get("assigned_groups", type=int),
     )
 
@@ -297,13 +296,16 @@ def tag_add_alias(tag_id):
     pattern = request.form.get("pattern", "").strip()
     match_type = request.form.get("match_type", "exact")
     if pattern and match_type in MatchType:
-        _db.add_alias_and_apply(g.db, tag_id, pattern, match_type)
+        existing = _db.find_alias(g.db, pattern, match_type)
+        if existing:
+            return redirect(url_for("main.tags", taken=pattern, taken_by=existing[1]))
+        _db.add_alias(g.db, tag_id, pattern, match_type)
     return redirect(url_for("main.tags"))
 
 
 @bp.route("/tags/<int:tag_id>/alias/<int:alias_id>/delete", methods=["POST"])
 def tag_delete_alias(tag_id, alias_id):
-    _db.delete_alias_with_cleanup(g.db, alias_id)
+    _db.delete_alias(g.db, alias_id)
     return redirect(url_for("main.tags"))
 
 
@@ -312,7 +314,9 @@ def tag_edit_alias(tag_id, alias_id):
     pattern = request.form.get("pattern", "").strip()
     match_type = request.form.get("match_type", "exact")
     if pattern and match_type in MatchType:
-        _db.edit_alias_and_apply(g.db, alias_id, pattern, match_type)
+        if not _db.edit_alias(g.db, alias_id, pattern, match_type):
+            existing = _db.find_alias(g.db, pattern, match_type)
+            return redirect(url_for("main.tags", taken=pattern, taken_by=existing[1] if existing else None))
     return redirect(url_for("main.tags"))
 
 
@@ -386,12 +390,6 @@ def tag_groups_auto_assign():
     for item in assignments:
         _db.add_canonical_to_group(g.db, item["group_id"], item["canonical_id"])
     return redirect(url_for("main.tags", assigned_groups=len(assignments)))
-
-
-@bp.route("/tags/retroactive", methods=["POST"])
-def tags_retroactive():
-    count = _db.retroactive_apply(g.db)
-    return redirect(url_for("main.tags", applied=count))
 
 
 @bp.route("/tags/suggest/confirm", methods=["POST"])

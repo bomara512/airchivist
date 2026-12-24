@@ -6,6 +6,35 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ## 2026-12-23
 
+### change: a video's Tags are computed, and hand edits stick (tag redesign, stage 1)
+
+A video's Tags were stored as copies made whenever a tag rule matched, with nothing
+recording why each was there. So a tag removed from one video came back on the next
+"Re-apply all rules", and editing a rule left stale tags behind. A video's Tags are now
+worked out from its YouTube tags, the tag rules and the user's own per-video edits
+(`docs/adr/0001-compute-video-tags.md`). New vocabulary is in `GLOSSARY.md`.
+
+- One definition, the `video_tag_computed` view, read by cards, filters, counts and search.
+- Adding or removing a tag on a card is stored as a hand edit, which always wins.
+- "Re-apply all rules" is gone: a rule change reaches every video at once, both ways.
+- Tags can be merged, and deleting one no longer takes the YouTube tag of that name off
+  every video.
+- `airchivist-web --migrate-computed-tags` converts an existing library, and
+  `--review-tag-overlaps` settles tags whose name is also another tag's rule.
+- The categorizer tool compared names with rules case-sensitively, so it re-offered tags
+  that were already covered and gave 181 of them to a second tag. Fixed; those 181 wait
+  for stage 2.
+
+- Pro: on a copy of the user's library, all 3,046 videos show exactly the same tags after
+  the conversion, as do every count, filter result and the unsorted list.
+- Con: pages do more work. The main page went from about 30 ms to 100 ms.
+- Con: the conversion must run once, before adding videos or changing any tag or rule;
+  otherwise the tags those give would be recorded as removed by hand. The dry run lists
+  them.
+- Con: some links can't be told apart from YouTube's own, so a tag once added by hand may
+  now read as coming from a YouTube tag of the same name. What a video shows is unaffected.
+
+
 ### fix: bookmarking a channel again no longer replaces its address or duplicates its bookmark
 
 Importing the bare-address channel bookmarks on 2026-12-10 replaced the stored bookmark

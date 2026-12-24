@@ -6,11 +6,11 @@ from crawler.models import (
     Bookmark,
     ChannelMetadata,
     FetchStatus,
-    MatchType,
     VideoMetadata,
     bookmarked_channel_match,
     normalize_handle,
 )
+from crawler.tag_model import ensure_tag_model
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS videos (
@@ -69,51 +69,6 @@ def _dt(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
-def apply_aliases(conn: sqlite3.Connection, video_id: str) -> None:
-    """Associate a video with canonical tags whose alias rules match any of its raw tags."""
-    video_row = conn.execute(
-        "SELECT id FROM videos WHERE video_id = ?", (video_id,)
-    ).fetchone()
-    if not video_row:
-        return
-
-    try:
-        rules = conn.execute(
-            "SELECT pattern, match_type, canonical_tag_id FROM tag_aliases"
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return  # tag_aliases table not yet created
-
-    if not rules:
-        return
-
-    tag_names = [r[0] for r in conn.execute(
-        "SELECT t.name FROM tags t JOIN video_tags vt ON vt.tag_id_fk = t.id "
-        "WHERE vt.video_id_fk = ?",
-        (video_row[0],),
-    ).fetchall()]
-
-    canonical_ids = set()
-    for pattern, match_type, canonical_tag_id in rules:
-        p = pattern.lower()
-        for name in tag_names:
-            n = name.lower()
-            if match_type == MatchType.EXACT and n == p:
-                canonical_ids.add(canonical_tag_id)
-            elif match_type == MatchType.PREFIX and n.startswith(p):
-                canonical_ids.add(canonical_tag_id)
-            elif match_type == MatchType.CONTAINS and p in n:
-                canonical_ids.add(canonical_tag_id)
-
-    for cid in canonical_ids:
-        conn.execute(
-            "INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) VALUES (?, ?)",
-            (video_row[0], cid),
-        )
-    if canonical_ids:
-        conn.commit()
-
-
 class Datastore:
     def __init__(self, db_path: Path):
         self._db_path = db_path
@@ -137,6 +92,7 @@ class Datastore:
             if "duplicate column name" not in str(exc):
                 raise  # e.g. "database is locked": don't carry on without the column
         self._conn.commit()
+        ensure_tag_model(self._conn)
 
     def upsert_video(self, metadata: VideoMetadata, bookmark: Bookmark) -> None:
         now = datetime.now(UTC).isoformat()
@@ -185,7 +141,6 @@ class Datastore:
         )
         self._conn.commit()
         self._apply_yt_tags(metadata)
-        apply_aliases(self._conn, metadata.video_id)
 
     # Columns a successful fetch is allowed to overwrite. Deliberately excludes
     # date_added, personal_view_count, date_last_viewed, is_watched, is_favorite,
@@ -224,12 +179,10 @@ class Datastore:
         can legitimately report as now-empty, and this branch (unlike `upsert_video`)
         has already checked the fetch's overall status before believing that.
 
-        Deliberately does NOT apply yt-tags or aliases, unlike `upsert_video`. Those
-        are one-time, at-ingest operations: `INSERT OR IGNORE` into `video_tags` is
-        idempotent against the database but not against the user, who can remove a
-        tag link in the webapp. Re-applying them on a ~15-day timer would silently
-        restore every link the user had deliberately removed. Picking up genuinely
-        new upstream tags is a separate feature and needs its own design.
+        Deliberately does NOT store yt-tags, unlike `upsert_video`: a video's Tags
+        follow from its YouTube tags, so new ones arriving on a refresh would change
+        which Tags it shows. Picking up new upstream tags is a separate feature and
+        needs its own design.
         """
         now = datetime.now(UTC).isoformat()
         if metadata.fetch_status != FetchStatus.OK:

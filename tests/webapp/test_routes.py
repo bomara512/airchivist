@@ -1263,11 +1263,11 @@ class TestLlmErrorSurfacing:
     LLMError is left to 500 so it surfaces in the server log instead of the URL."""
 
     def _error_box(self, client, code):
-        """Just the `.llm-error` div — the page's own "set ANTHROPIC_API_KEY to
+        """Just the `.error-notice` div — the page's own "set ANTHROPIC_API_KEY to
         enable smart suggestions" hint renders whenever the key is absent, which it
         is under test, so a whole-page search would always match it."""
         body = client.get(f"/tags?llm_error={code}").get_data(as_text=True)
-        start = body.index('<div class="llm-error">')
+        start = body.index('<div class="error-notice">')
         return body[start:body.index("</div>", start)]
 
     def _boom(self, exc):
@@ -1364,3 +1364,33 @@ class TestShelfWithNaiveExpiryRenders:
             conn.execute("UPDATE rediscover_shelf SET expires_at = datetime('now','+3 days')")
             conn.commit()
         assert client.get("/").status_code == 200
+
+
+class TestTagRulesHaveNoApplyStep:
+    def test_the_apply_route_and_button_are_gone(self, client):
+        assert client.post("/tags/retroactive").status_code == 404
+        assert b"Re-apply" not in client.get("/tags").data
+
+    def test_an_include_added_on_the_page_shows_on_the_card_at_once(self, client):
+        client.post("/tags", data={"name": "strings"})
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            tag_id = conn.execute("SELECT id FROM tags WHERE name = 'strings'").fetchone()[0]
+        client.post(f"/tags/{tag_id}/alias", data={"pattern": "guitar", "match_type": "exact"})
+        assert b'data-tag-name="strings"' in client.get("/").data
+        client.post("/videos/aaaaaaaaaa1/tags/remove", data={"tag_name": "strings"})
+        client.post("/videos/aaaaaaaaaa3/tags/remove", data={"tag_name": "strings"})
+        assert b'data-tag-name="strings"' not in client.get("/").data
+
+    @pytest.mark.parametrize("path", ["/tags/{b}/alias", "/tags/{b}/alias/{alias}/edit"])
+    def test_an_include_another_tag_has_is_refused_with_its_name(self, client, path):
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            a, b = (conn.execute("INSERT INTO tags (name, is_canonical) VALUES (?, 1)", (n,)).lastrowid
+                    for n in ("strings", "cuisine"))
+            conn.execute("INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('Guitar', ?)", (a,))
+            alias = conn.execute("INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('thai food', ?)", (b,)).lastrowid
+            conn.commit()
+        resp = client.post(path.format(b=b, alias=alias), data={"pattern": "guitar", "match_type": "exact"},
+                           follow_redirects=True)
+        assert resp.status_code == 200
+        assert b"already belongs to 'strings'" in resp.data
+

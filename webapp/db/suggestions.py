@@ -2,22 +2,17 @@ import json
 import sqlite3
 from datetime import UTC, datetime
 
-from webapp.db.aliases import add_alias, retroactive_apply
+from webapp.db.aliases import add_alias, insert_alias
 from webapp.db.tags import create_canonical_tag
 from webapp.llm_tagger import NOISE_CANONICAL
 
 
-def confirm_suggestion(conn: sqlite3.Connection, canonical_name: str, member_names: list[str]) -> int:
-    """Create a canonical tag, add exact aliases for all members, and retroactively apply."""
+def confirm_suggestion(conn: sqlite3.Connection, canonical_name: str, member_names: list[str]) -> None:
+    """Create a Tag that includes every member."""
     tag_id = create_canonical_tag(conn, canonical_name)
-    total = 0
     for name in member_names:
-        name = name.strip()
-        if name:
-            alias_id = add_alias(conn, tag_id, name, "exact")
-            if alias_id is not None:
-                total += retroactive_apply(conn, alias_id)
-    return total
+        if name.strip():
+            add_alias(conn, tag_id, name)
 
 
 def save_llm_suggestions(conn: sqlite3.Connection, suggestions: list[dict], pool_hash: str) -> None:
@@ -123,11 +118,10 @@ def confirm_and_dismiss_suggestion(
     accepted_members: list[str],
     suggestion_id: int | None,
     all_suggestion_members: list[str],
-) -> int:
-    """Create canonical tag, add exact aliases for accepted members, record rejections, optionally dismiss suggestion.
+) -> None:
+    """Create canonical tag, include the accepted members, record rejections, optionally dismiss suggestion.
 
-    Single transaction: creates canonical, adds aliases with retroactive apply, records rejections,
-    and (if suggestion_id is provided) deletes the suggestion. Returns count of new video-tag associations created.
+    Single transaction.
     """
     canonical_name = canonical_name.strip().lower()
 
@@ -140,28 +134,10 @@ def confirm_and_dismiss_suggestion(
         cursor = conn.execute("INSERT INTO tags (name, is_canonical) VALUES (?, 1)", (canonical_name,))
         tag_id = cursor.lastrowid
 
-    # Step 2: Add exact aliases for accepted members and retroactively apply
-    total_associations = 0
-    accepted_set = set(m.strip() for m in accepted_members if m.strip())
-
+    # Step 2: The accepted members become its includes
+    accepted_set = {m.strip() for m in accepted_members if m.strip()}
     for name in accepted_set:
-        name_lower = name.lower()
-
-        # Add the alias
-        conn.execute(
-            "INSERT OR IGNORE INTO tag_aliases (pattern, match_type, canonical_tag_id) VALUES (?, ?, ?)",
-            (name_lower, "exact", tag_id),
-        )
-
-        # Retroactively apply: find videos with this raw tag and link to canonical
-        conn.execute("""
-            INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk)
-            SELECT DISTINCT vt.video_id_fk, ?
-            FROM video_tags vt JOIN tags t ON t.id = vt.tag_id_fk
-            WHERE LOWER(t.name) = ?
-        """, (tag_id, name_lower))
-
-        total_associations += conn.execute("SELECT changes()").fetchone()[0]
+        insert_alias(conn, tag_id, name)
 
     # Step 3: Record rejections for members not in accepted set
     rejected = [m.strip() for m in all_suggestion_members if m.strip() not in accepted_set]
@@ -176,7 +152,6 @@ def confirm_and_dismiss_suggestion(
         conn.execute("DELETE FROM llm_suggestions WHERE id = ?", (suggestion_id,))
 
     conn.commit()
-    return total_associations
 
 
 def accept_noise_and_dismiss_suggestion(

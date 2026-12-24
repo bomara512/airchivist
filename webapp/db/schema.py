@@ -1,5 +1,7 @@
 import sqlite3
 
+from crawler.tag_model import drop_tag_views, ensure_tag_model
+
 
 def init_webapp_tables(db_path: str) -> None:
     conn = sqlite3.connect(db_path)
@@ -28,13 +30,6 @@ def init_webapp_tables(db_path: str) -> None:
             video_id_fk INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
             tag_id_fk   INTEGER NOT NULL REFERENCES tags(id)   ON DELETE CASCADE,
             PRIMARY KEY (video_id_fk, tag_id_fk)
-        );
-        CREATE TABLE IF NOT EXISTS tag_aliases (
-            id               INTEGER PRIMARY KEY AUTOINCREMENT,
-            pattern          TEXT    NOT NULL,
-            match_type       TEXT    NOT NULL DEFAULT 'exact',
-            canonical_tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-            UNIQUE(pattern, match_type)
         );
         CREATE TABLE IF NOT EXISTS llm_suggestions (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,14 +92,18 @@ def init_webapp_tables(db_path: str) -> None:
     # One-time rename for pre-existing databases: is_favourite -> is_favorite
     # (US spelling). Runs before the ADD COLUMN loop below so a freshly-renamed
     # column is correctly seen as "already exists" by that loop's is_favorite
-    # entry. A database that never had is_favourite (brand new, or already
-    # migrated) hits OperationalError here and is skipped — the ADD COLUMN
-    # loop creates/no-ops it instead.
-    try:
-        conn.execute("ALTER TABLE videos RENAME COLUMN is_favourite TO is_favorite")
+    # entry. Checked rather than tried: SQLite also refuses the rename while a tag
+    # view names a column this database doesn't have yet, and swallowing that error
+    # would lose every favorite. ensure_tag_model recreates the views below.
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(videos)")}
+    if "is_favourite" in columns:
+        drop_tag_views(conn)
+        if "is_favorite" in columns:
+            conn.execute("UPDATE videos SET is_favorite = 1 WHERE is_favourite = 1")
+            conn.execute("ALTER TABLE videos DROP COLUMN is_favourite")
+        else:
+            conn.execute("ALTER TABLE videos RENAME COLUMN is_favourite TO is_favorite")
         conn.commit()
-    except sqlite3.OperationalError:
-        pass  # already renamed, or fresh DB that never had the old column
 
     for col, ddl in [
         ("is_canonical", "ALTER TABLE tags     ADD COLUMN is_canonical BOOLEAN NOT NULL DEFAULT 0"),
@@ -133,4 +132,6 @@ def init_webapp_tables(db_path: str) -> None:
     except sqlite3.OperationalError:
         pass  # column already exists; backfill already ran once
 
+    # Last, so the views see every column the steps above add.
+    ensure_tag_model(conn)
     conn.close()

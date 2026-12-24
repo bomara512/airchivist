@@ -314,7 +314,7 @@ main { padding: 1.5rem; max-width: 1400px; margin: 0 auto; }
 .pool-section-header { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
 .pool-section-header h2 { margin: 0; }
 .llm-unavailable-notice { color: #555; font-size: var(--font-size-sm); }
-.llm-error { color: #ff6b6b; font-size: var(--font-size-sm); background: #1a0000; border: 1px solid #4a0000; border-radius: 4px; padding: 0.5rem 0.75rem; margin-bottom: 1rem; }
+.error-notice { color: #ff6b6b; font-size: var(--font-size-sm); background: #1a0000; border: 1px solid #4a0000; border-radius: 4px; padding: 0.5rem 0.75rem; margin-bottom: 1rem; }
 .llm-empty-notice { color: #555; font-size: var(--font-size-sm); margin: 0 0 1rem; }
 .llm-stale-notice { color: var(--text-muted); font-size: var(--font-size-sm); margin: 0 0 0.75rem; font-style: italic; }
 .llm-suggestions { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1.25rem; }

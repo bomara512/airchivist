@@ -26,7 +26,11 @@ from pathlib import Path
 # Allow importing from the project root (webapp.db, etc.)
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from webapp.llm_tagger import NOISE_CANONICAL  # noqa: E402 — needs the sys.path line above
+# noqa: E402 on all — they need the sys.path line above
+from crawler.tag_model import ensure_tag_model  # noqa: E402
+from webapp.db.aliases import insert_alias  # noqa: E402
+from webapp.db.tags import create_canonical_tag  # noqa: E402
+from webapp.llm_tagger import NOISE_CANONICAL  # noqa: E402
 
 DEFAULT_DB = "airchivist-test.db"
 DEFAULT_MODEL = "claude-haiku-4-5-20251001"
@@ -84,6 +88,7 @@ def open_db(db_path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    ensure_tag_model(conn)  # a database the new webapp or crawler hasn't opened yet
     return conn
 
 
@@ -119,7 +124,7 @@ def cmd_stats(args: argparse.Namespace) -> None:
               FROM tags t
               JOIN video_tags vt ON vt.tag_id_fk = t.id
               WHERE t.is_canonical = 0 AND t.is_noise = 0
-                AND t.name NOT IN (SELECT pattern FROM tag_aliases)
+                AND t.name NOT IN (SELECT LOWER(pattern) FROM tag_aliases)
               GROUP BY t.id
             )
         """).fetchone()
@@ -281,6 +286,29 @@ def _build_suggest_prompt(canonical_tags: list[dict], batch: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def load_tags_to_suggest(conn: sqlite3.Connection, min_videos: int) -> tuple[list[dict], list[sqlite3.Row]]:
+    """The Tags so far, and the YouTube tags on at least min_videos that none of them covers."""
+    canonical_tags = [dict(r) for r in conn.execute("""
+        SELECT t.name, COUNT(DISTINCT vt.video_id_fk) as video_count
+        FROM tags t
+        LEFT JOIN video_tag_computed vt ON vt.tag_id_fk = t.id
+        WHERE t.is_canonical = 1
+        GROUP BY t.id, t.name
+        ORDER BY t.name
+    """)]
+    tag_rows = conn.execute("""
+        SELECT t.name, COUNT(vt.video_id_fk) as cnt
+        FROM tags t
+        JOIN video_tags vt ON vt.tag_id_fk = t.id
+        WHERE t.is_canonical = 0 AND t.is_noise = 0
+          AND t.name NOT IN (SELECT LOWER(pattern) FROM tag_aliases)
+        GROUP BY t.id, t.name
+        HAVING cnt >= ?
+        ORDER BY cnt DESC
+    """, (min_videos,)).fetchall()
+    return canonical_tags, tag_rows
+
+
 def cmd_suggest(args: argparse.Namespace) -> None:
     try:
         import anthropic
@@ -294,27 +322,10 @@ def cmd_suggest(args: argparse.Namespace) -> None:
     conn = open_db(args.db)
     ensure_noise_column(conn)
 
-    canonical_rows = conn.execute("""
-        SELECT t.name, COUNT(DISTINCT vt.video_id_fk) as video_count
-        FROM tags t
-        LEFT JOIN video_tags vt ON vt.tag_id_fk = t.id
-        WHERE t.is_canonical = 1
-        GROUP BY t.id, t.name
-        ORDER BY t.name
-    """).fetchall()
-    canonical_tags = [] if args.fresh else [{"name": r["name"], "video_count": r["video_count"]} for r in canonical_rows]
-    canonical_names_lower = set() if args.fresh else {t["name"].lower() for t in canonical_tags}
-
-    tag_rows = conn.execute("""
-        SELECT t.name, COUNT(vt.video_id_fk) as cnt
-        FROM tags t
-        JOIN video_tags vt ON vt.tag_id_fk = t.id
-        WHERE t.is_canonical = 0 AND t.is_noise = 0
-          AND t.name NOT IN (SELECT pattern FROM tag_aliases)
-        GROUP BY t.id, t.name
-        HAVING cnt >= ?
-        ORDER BY cnt DESC
-    """, (args.min_videos,)).fetchall()
+    canonical_tags, tag_rows = load_tags_to_suggest(conn, args.min_videos)
+    if args.fresh:
+        canonical_tags = []
+    canonical_names_lower = {t["name"].lower() for t in canonical_tags}
 
     if not tag_rows:
         print(f"No unclassified tags with >= {args.min_videos} videos. Nothing to suggest.")
@@ -572,84 +583,24 @@ def cmd_apply(args: argparse.Namespace) -> None:
         if not members:
             continue
 
-        existing = conn.execute(
-            "SELECT id, is_canonical FROM tags WHERE name = ?", (canonical_name,)
+        was_tag = conn.execute(
+            "SELECT 1 FROM tags WHERE name = ? AND is_canonical = 1", (canonical_name.lower(),)
         ).fetchone()
-        if existing:
-            tag_id = existing["id"]
-            if not existing["is_canonical"]:
-                conn.execute("UPDATE tags SET is_canonical = 1 WHERE id = ?", (tag_id,))
-                new_canonicals += 1
-        else:
-            cur = conn.execute(
-                "INSERT INTO tags (name, is_canonical) VALUES (?, 1)", (canonical_name,)
-            )
-            tag_id = cur.lastrowid
-            new_canonicals += 1
+        tag_id = create_canonical_tag(conn, canonical_name)
+        new_canonicals += was_tag is None
 
         for member in members:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO tag_aliases (pattern, match_type, canonical_tag_id) "
-                "VALUES (?, 'exact', ?)",
-                (member, tag_id),
-            )
-            new_aliases += cur.rowcount
+            before = conn.total_changes
+            insert_alias(conn, tag_id, member)
+            new_aliases += conn.total_changes - before
 
     conn.commit()
-
-    # Retroactive apply — use webapp.db if available, else inline
-    print("Running retroactive apply...", end=" ", flush=True)
-    try:
-        from webapp.db import retroactive_apply
-        assoc_count = retroactive_apply(conn)
-    except ImportError:
-        assoc_count = _retroactive_apply_inline(conn)
-    conn.commit()
-    print(f"{assoc_count:,} new associations")
 
     print(f"\nDB: {args.db}")
     print(f"  Canonical tags created/promoted: {new_canonicals:>6,}")
     print(f"  Alias rules added:               {new_aliases:>6,}")
     print(f"  Noise tags marked:               {noise_count:>6,}")
-    print(f"  Retroactive associations:        {assoc_count:>6,}")
-
-
-def _retroactive_apply_inline(conn: sqlite3.Connection) -> int:
-    """Fallback if webapp.db is not importable."""
-    rules = conn.execute(
-        "SELECT ta.pattern, ta.match_type, ta.canonical_tag_id "
-        "FROM tag_aliases ta JOIN tags t ON t.id = ta.canonical_tag_id"
-    ).fetchall()
-    total = 0
-    for rule in rules:
-        pattern, match_type, ctag_id = rule["pattern"], rule["match_type"], rule["canonical_tag_id"]
-        p = pattern.lower()
-        esc = p.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
-        if match_type == "exact":
-            cur = conn.execute("""
-                INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk)
-                SELECT DISTINCT vt.video_id_fk, ?
-                FROM video_tags vt JOIN tags t ON t.id = vt.tag_id_fk
-                WHERE LOWER(t.name) = ?
-            """, (ctag_id, p))
-        elif match_type == "prefix":
-            cur = conn.execute("""
-                INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk)
-                SELECT DISTINCT vt.video_id_fk, ?
-                FROM video_tags vt JOIN tags t ON t.id = vt.tag_id_fk
-                WHERE LOWER(t.name) LIKE ? ESCAPE '\\'
-            """, (ctag_id, esc + "%"))
-        elif match_type == "contains":
-            cur = conn.execute("""
-                INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk)
-                SELECT DISTINCT vt.video_id_fk, ?
-                FROM video_tags vt JOIN tags t ON t.id = vt.tag_id_fk
-                WHERE LOWER(t.name) LIKE ? ESCAPE '\\'
-            """, (ctag_id, "%" + esc + "%"))
-        else:
-            continue
-        total += cur.rowcount
-    return total
+    conn.close()
 
 
 # ── Argument parsing ───────────────────────────────────────────────────────

@@ -79,9 +79,18 @@ class TestSeedTags:
             SELECT COUNT(*) FROM videos v
             WHERE NOT EXISTS (
                 SELECT 1 FROM video_tags vt WHERE vt.video_id_fk = v.id
+                UNION ALL SELECT 1 FROM video_tag_computed c WHERE c.video_id_fk = v.id
             )
         """).fetchone()[0]
         assert untagged == 0
+
+    def test_cards_show_tags_but_never_youtube_tags(self, conn):
+        seed_content(conn, VIDEOS)
+        seed_tags(conn)
+        shown = {r[0] for r in conn.execute(
+            "SELECT t.name FROM video_tag_computed c JOIN tags t ON t.id = c.tag_id_fk")}
+        assert len(shown) == 12
+        assert "woodworking" not in shown
 
 
 class TestSeedEngagement:

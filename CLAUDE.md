@@ -354,6 +354,17 @@ product, not an implementation reference.
 - This is a local HTML file, not a published Artifact — edit it in place
   with the Edit tool like any other file; it doesn't need re-publishing.
 
+## Check for a running dev server before editing Python
+
+`airchivist-web --debug` restarts whenever a file changes, and starting up runs the schema
+setup on whichever database it was given. Editing Python in the main checkout while the
+user has it open on the real library runs half-finished code against that library.
+
+- On 2026-12-23 this added new tables and an early version of a view to the real database
+  before the change was even finished. No data changed, by luck of what was being edited.
+- Run `ps -axo command | grep -E 'webapp.cli|airchivist-web'` first. If a server is
+  running, or the work touches the schema, use a git worktree under `.claude/worktrees/`.
+
 ## Don't put real personal-library content in commit messages or docs
 
 This repo's git history once revealed personal information through routine
