@@ -154,6 +154,12 @@ airchivist-web --db airchivist.db --port 8080
 Open http://localhost:8080. The database schema (tags, watch-later, favorites, etc.) is
 created and migrated automatically on first run.
 
+Changes are accepted only from Airchivist's own pages, the extension and the bookmarklet. If
+you open it by a machine name such as `mymac.local`, start it with `--host mymac.local`, or
+you can look but not change anything. That also makes Airchivist listen at that name instead of
+localhost, so the bookmarklet stops working, and other computers on your network may be able to
+open it; there is no sign-in. Opening it at localhost is simpler.
+
 The database runs in SQLite's WAL mode, so a background metadata refresh never
 blocks a page load. SQLite keeps two sidecar files next to it,
 `airchivist.db-wal` and `airchivist.db-shm`. A file-copy backup should include

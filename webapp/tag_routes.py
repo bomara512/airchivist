@@ -5,9 +5,7 @@ decided in webapp/db/tag_actions.py. These answer Airchivist's own pages, not th
 so they don't go through webapp/api.py and never send its CORS headers.
 """
 
-import ipaddress
 from typing import Any
-from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, current_app, g, jsonify, make_response, render_template, request
 from werkzeug.exceptions import HTTPException
@@ -31,28 +29,9 @@ _LLM_MESSAGES = {
 }
 
 
-def _is_our_address(host: str) -> bool:
-    """Whether `host` is an address of this server, not a name someone pointed at it. No
-    website can have a bare IP address or localhost as its name."""
-    name = urlsplit(f"//{host}").hostname or ""
-    if name in ("localhost", current_app.config["SERVER_HOST"].lower()):
-        return True
-    try:
-        ipaddress.ip_address(name)
-    except ValueError:
-        return False
-    return True
-
-
 @bp.before_request
-def _only_from_our_own_page() -> None:
-    """Any website open in the browser can send requests here. Only Airchivist's own pages
-    may change Tags or spend the API key."""
-    if request.method != "POST":
-        return
-    if urlsplit(request.headers.get("Origin", "")).netloc != request.host or not _is_our_address(request.host):
-        abort(403, "Tags can only be changed from Airchivist's own page, opened at localhost or its IP address")
-    if request.mimetype != "application/json":
+def _only_json() -> None:
+    if request.method == "POST" and request.mimetype != "application/json":
         abort(415, "Expected JSON")
 
 

@@ -81,7 +81,7 @@ Firefox supports both MV2 and MV3; MV2 is used here because Firefox's MV3 suppor
 | `activeTab` | Read the current tab's URL and title without a broad host permission |
 | `storage` | Persist user settings (Airchivist URL, target bookmark folder) |
 
-No `host_permissions` block is needed because `activeTab` grants temporary access to the current page URL, and the fetch to `localhost:8080` is a regular cross-origin request allowed by the CORS headers already on `/api/add`.
+`activeTab` grants temporary access to the current page URL. No permission is needed to call Airchivist: the calls are ordinary cross-origin requests, answered with CORS headers. (`http://localhost:*/*` was listed until 2026-12-24, but Firefox allows no port in such an address and ignored it.) The server accepts the extension by its `moz-extension://` origin and refuses other websites; a route the extension starts using must be marked `@open_to(Caller.EXTENSION)` in `webapp/routes.py`.
 
 ---
 
@@ -139,7 +139,7 @@ The toolbar icon should only be fully active on YouTube video pages. Two options
   popup POSTs a JSON body to goes through it. Three `fetch` calls deliberately do
   not: `/api/status` is a GET with the URL in the query string, and
   `/videos/<id>/unhide` and `/videos/<id>/delete` take no body and answer with a
-  redirect rather than JSON. Each carries a one-line comment saying so, so the
+  bare status rather than JSON (Airchivist's own forms get a redirect from the same routes). Each carries a one-line comment saying so, so the
   next pass doesn't "finish the job" and break them.
 - `initToggle(config)` drives any checkbox that mirrors a server-side boolean:
   it reads the current value, enables the checkbox, and on `change` calls the add
@@ -206,7 +206,6 @@ Content script (`extension/content/content.js`) injected on `youtube.com/watch*`
 
 **Manifest changes:**
 - Version bumped to `1.1`
-- Added `"http://localhost:*/*"` permission so the content script can fetch from the local Airchivist server
 - Added `content_scripts` block
 
 **Known limitation:** YouTube's DOM element names change occasionally; if selectors break after a YouTube update, `ytd-compact-video-renderer a#thumbnail` and `#above-the-fold #title` are the ones to re-check.

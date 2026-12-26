@@ -1,9 +1,10 @@
 import re
 import sqlite3
 
-from flask import Flask, g
+from flask import Flask, g, request
 
 from webapp import filters as _filters
+from webapp.callers import host_name, is_our_address, refuse_framing, refuse_other_websites
 from webapp.db import get_stats, get_tag_names, get_watch_later_video_ids, init_webapp_tables
 
 
@@ -12,11 +13,14 @@ def _regexp(pattern, string):
 
 
 def create_app(db_path: str, host: str = "localhost") -> Flask:
-    """`host` is the name the server is started on; the tag page accepts changes under it."""
+    """`host` is the name the server is started on; changes are accepted under it."""
     app = Flask(__name__)
     app.config["DATABASE"] = db_path
     app.config["SERVER_HOST"] = host
     init_webapp_tables(db_path)
+
+    app.before_request(refuse_other_websites)
+    app.after_request(refuse_framing)
 
     @app.before_request
     def open_db():
@@ -24,6 +28,10 @@ def create_app(db_path: str, host: str = "localhost") -> Flask:
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
         g.db.create_function("regexp", 2, _regexp)
+
+    @app.context_processor
+    def inject_address():
+        return {"own_address": is_our_address(request.host), "host_name": host_name(request.host)}
 
     @app.context_processor
     def inject_stats():

@@ -3,7 +3,8 @@ from flask import Blueprint, abort, g, jsonify, redirect, render_template, reque
 
 from crawler.models import YT_CHANNEL_RE, FetchStatus, canonical_channel_url, extract_video_id
 from webapp import db as _db
-from webapp.api import ApiStatus, cors_json, video_api_route
+from webapp.api import ApiStatus, cors_json, form_or_extension, video_api_route
+from webapp.callers import Caller, open_to, started_by_another_site
 from webapp.filters import shelf_expires_label
 from webapp.pagination import pagination_context, requested_page
 from webapp.video_filters import VideoListFilters, group_videos
@@ -111,11 +112,13 @@ def visit(video_id):
     row = _db.get_video_by_id(g.db, video_id)
     if row is None:
         abort(404)
-    _db.record_visit(g.db, video_id)
+    if not started_by_another_site():
+        _db.record_visit(g.db, video_id)
     return redirect(row["url"])
 
 
 @bp.route("/api/add", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION, Caller.YOUTUBE)
 @cors_json
 def api_add():
     video_id = extract_video_id((request.get_json(silent=True) or {}).get("url"))
@@ -160,6 +163,7 @@ def api_add():
 
 
 @bp.route("/api/channel/status", methods=["GET", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @cors_json
 def api_channel_status():
     url = (request.args.get("url") or "").strip()
@@ -173,6 +177,7 @@ def api_channel_status():
 
 
 @bp.route("/api/channel/add", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @cors_json
 def api_channel_add():
     data = request.get_json(silent=True) or {}
@@ -263,6 +268,8 @@ def video_hide(video_id):
 
 
 @bp.route("/videos/<video_id>/unhide", methods=["POST"])
+@open_to(Caller.EXTENSION)
+@form_or_extension
 def video_unhide(video_id):
     if not _db.get_video_by_id(g.db, video_id):
         abort(404)
@@ -283,6 +290,8 @@ def watch_later_reorder(video_id):
 
 
 @bp.route("/videos/<video_id>/delete", methods=["POST"])
+@open_to(Caller.EXTENSION)
+@form_or_extension
 def video_delete(video_id):
     if not _db.get_video_by_id(g.db, video_id):
         abort(404)
@@ -311,6 +320,7 @@ def hidden():
 
 
 @bp.route("/api/status", methods=["GET", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @cors_json
 def api_status():
     video_id = extract_video_id(request.args.get("url"))
@@ -324,6 +334,7 @@ def api_status():
 
 
 @bp.route("/api/status/batch", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @cors_json
 def api_status_batch():
     data = request.get_json(silent=True) or {}
@@ -337,6 +348,7 @@ def api_status_batch():
 
 
 @bp.route("/api/hide", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @video_api_route
 def api_hide(video):
     _db.hide_video(g.db, video["video_id"])
@@ -350,6 +362,7 @@ def rediscover_shelf_refresh():
 
 
 @bp.route("/api/watch-later/add", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @video_api_route
 def api_watch_later_add(video):
     if not _db.add_to_watch_later(g.db, video["video_id"]):
@@ -358,6 +371,7 @@ def api_watch_later_add(video):
 
 
 @bp.route("/api/watch-later/remove", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @video_api_route
 def api_watch_later_remove(video):
     if not _db.remove_from_watch_later(g.db, video["video_id"]):
@@ -366,12 +380,14 @@ def api_watch_later_remove(video):
 
 
 @bp.route("/api/watch-later/status", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @video_api_route
 def api_watch_later_status(video):
     return {"in_queue": _db.is_in_watch_later(g.db, video["video_id"])}
 
 
 @bp.route("/api/favorite/add", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @video_api_route
 def api_favorite_add(video):
     _db.set_favorite(g.db, video["video_id"], True)
@@ -379,6 +395,7 @@ def api_favorite_add(video):
 
 
 @bp.route("/api/favorite/remove", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @video_api_route
 def api_favorite_remove(video):
     _db.set_favorite(g.db, video["video_id"], False)
@@ -386,6 +403,7 @@ def api_favorite_remove(video):
 
 
 @bp.route("/api/favorite/status", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
 @video_api_route
 def api_favorite_status(video):
     return {"is_favorite": bool(video.get("is_favorite"))}

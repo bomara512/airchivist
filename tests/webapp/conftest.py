@@ -71,5 +71,7 @@ def app(tmp_path):
 
 @pytest.fixture
 def client(app):
+    """A browser on one of Airchivist's own pages."""
     with app.test_client() as c:
+        c.environ_base["HTTP_ORIGIN"] = "http://localhost"
         yield c

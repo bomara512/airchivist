@@ -58,7 +58,7 @@ Each user has their own bookmark set. Simplest to reason about; each user effect
 
 ## Bookmarklet / API Security
 
-`POST /api/add` currently accepts requests from any origin with no authentication. In production:
+`POST /api/add` accepts requests from Airchivist's own pages, extensions and YouTube pages (`webapp/callers.py`), with no authentication. In production:
 - Add an API key header (`X-Airchivist-Key`) checked server-side
 - The bookmarklet includes the key in the `fetch` headers
 - Key is a random token stored in the app config, not committed to source

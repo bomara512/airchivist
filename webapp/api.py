@@ -2,15 +2,24 @@ import functools
 from enum import StrEnum
 
 from flask import g, jsonify, make_response, request
+from werkzeug.exceptions import NotFound
 
 from crawler.models import extract_video_id
 from webapp import db as _db
+from webapp.callers import Caller, current_caller
 
-CORS_HEADERS = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST",
-    "Access-Control-Allow-Headers": "Content-Type",
-}
+
+def cors_headers() -> dict[str, str]:
+    """Let the page that asked read the answer. `callers.refuse_other_websites` has already
+    turned away anyone the route isn't open to, so whoever is left may."""
+    headers = {"Vary": "Origin"}
+    if origin := request.headers.get("Origin"):
+        headers |= {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST",
+            "Access-Control-Allow-Headers": "Content-Type",
+        }
+    return headers
 
 
 class ApiStatus(StrEnum):
@@ -56,11 +65,11 @@ def cors_json(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         if request.method == "OPTIONS":
-            return make_response("", 204, CORS_HEADERS)
+            return make_response("", 204, cors_headers())
         result = fn(*args, **kwargs)
         body, status = result if isinstance(result, tuple) else (result, 200)
         resp = jsonify(body)
-        resp.headers.update(CORS_HEADERS)
+        resp.headers.update(cors_headers())
         return resp, status
     wrapper._is_cors_json = True
     return wrapper
@@ -103,3 +112,19 @@ def video_api_route(fn):
     argument and returns a dict, or a (dict, status) tuple.
     """
     return cors_json(resolve_video(fn))
+
+
+def form_or_extension(fn):
+    """For a page's form that the extension also uses. The form gets the view's redirect. The
+    extension gets 204 or 404: it may not read the page a redirect leads to, so a browser
+    would report the request as failed after it had worked."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        if current_caller() is not Caller.EXTENSION:
+            return fn(*args, **kwargs)
+        try:
+            fn(*args, **kwargs)
+        except NotFound:
+            return make_response("", 404, cors_headers())
+        return make_response("", 204, cors_headers())
+    return wrapper

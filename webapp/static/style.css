@@ -100,6 +100,7 @@ header nav a:hover { color: var(--link-hover); }
 }
 .theme-toggle-btn:hover { border-color: var(--hover-border); }
 
+.page-notice { border: 1px solid var(--accent); border-radius: 6px; padding: 0.6rem 1rem; margin-bottom: 1rem; font-size: var(--font-size-sm); }
 .bookmarklet-link { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 0.6rem 1.2rem; border-radius: 6px; font-size: var(--font-size-base); font-weight: var(--font-weight-semibold); cursor: grab; margin: 1rem 0; }
 .bookmarklet-link:hover { background: var(--accent-hover); }
 .install-hint { color: var(--text-subtle); font-size: var(--font-size-sm); }
@@ -221,8 +222,10 @@ main { padding: 1.5rem; max-width: 1400px; margin: 0 auto; }
 .add-tag-popover { overflow: visible; }
 
 /* Tag page: where to look, a list of YouTube tags, the detail */
-main:has(#tag-page) { max-width: none; padding: 0; }
-.tag-inbox { display: grid; grid-template-columns: 15rem minmax(20rem, 28rem) minmax(0, 1fr); height: calc(100vh - 3.4rem); }
+main:has(#tag-page) { max-width: none; padding: 0; display: flex; flex-direction: column; height: calc(100vh - 3.4rem); }
+main:has(#tag-page) .page-notice { margin: 1rem; }
+#tag-page { flex: 1; min-height: 0; }
+.tag-inbox { display: grid; grid-template-columns: 15rem minmax(20rem, 28rem) minmax(0, 1fr); height: 100%; }
 .tag-inbox > * { overflow: auto; }
 .tag-inbox button { font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
 .tag-inbox button:focus-visible, .tag-side-item:focus-visible, .tag-inbox summary:focus-visible { outline: 2px solid var(--link-hover); outline-offset: -2px; }
@@ -331,6 +334,7 @@ main:has(#tag-page) { max-width: none; padding: 0; }
 .tag-notice button { white-space: nowrap; background: none; border: 0; color: inherit; cursor: pointer; font: inherit; font-weight: var(--font-weight-bold); text-decoration: underline; }
 
 @media (max-width: 900px) {
+  main:has(#tag-page) { display: block; height: auto; }
   .tag-inbox { display: block; height: auto; }
   .tag-inbox > * { border-right: 0; overflow: visible; }
   .tag-side { max-height: 40vh; overflow: auto; }

@@ -175,8 +175,11 @@ headers dict, and never a hand-rolled OPTIONS branch.
 - `@video_api_route` is the default for any route that requires the video to
   already exist: it parses the request's `url`, loads the row, returns the
   shared 400/404 bodies, answers the OPTIONS preflight, JSON-encodes the result
-  and attaches `CORS_HEADERS`. The view takes the row as its first argument and
+  and attaches `cors_headers()`. The view takes the row as its first argument and
   returns a plain dict for 200, or a `(dict, status)` tuple otherwise.
+- Put `@open_to(Caller.EXTENSION)` under `@bp.route` on any route the extension calls,
+  and add it to `OPEN` in `tests/webapp/test_callers.py`. Without it the route answers only
+  Airchivist's own pages (`webapp/callers.py`), so the extension gets a 403.
 - `@cors_json` alone is for routes that must *not* 404 on an unknown video.
 - Do not hand-stack `@cors_json` + `@resolve_video`. Transposed, Flask still
   returns the tuple — but with no CORS headers, and OPTIONS falls through to the

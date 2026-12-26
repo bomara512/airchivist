@@ -33,6 +33,9 @@
     </nav>
   </header>
   <main>
+    {% if not own_address %}
+    <p class="page-notice">You opened Airchivist as {{ host_name }}, so it can't save changes. Open it at localhost, or start it with --host {{ host_name }}.</p>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 

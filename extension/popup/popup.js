@@ -183,23 +183,30 @@ async function doHide(airchivistUrl, tabUrl, alsoUnbookmark) {
   root.innerHTML = `<div class="status success">Archived: ${esc(data.title)}</div>`;
 }
 
-async function doRestore(airchivistUrl, videoId) {
+// Not postJson: these two routes take no body and answer with only a status.
+async function postVideoAction(url, { doing, done, failed }) {
   const root = document.getElementById('root');
-  root.innerHTML = working('Restoring…');
-  // Not postJson: these two routes take no body and answer with a redirect, not JSON.
-  await fetch(`${airchivistUrl}/videos/${videoId}/unhide`, { method: 'POST' });
-  root.innerHTML = '<div class="status success">&#10003; Restored</div>';
+  root.innerHTML = working(doing);
+  let resp;
+  try {
+    resp = await fetch(url, { method: 'POST' });
+  } catch {
+    root.innerHTML = '<div class="status error">&#10007; Airchivist unreachable</div>';
+    return;
+  }
+  if (!resp.ok) {
+    root.innerHTML = `<div class="status error">&#10007; ${failed}</div>`;
+    return;
+  }
+  root.innerHTML = `<div class="status success">&#10003; ${done}</div>`;
   setTimeout(() => window.close(), 1500);
 }
 
-async function doDelete(airchivistUrl, videoId) {
-  const root = document.getElementById('root');
-  root.innerHTML = working('Deleting…');
-  // Not postJson: see doRestore.
-  await fetch(`${airchivistUrl}/videos/${videoId}/delete`, { method: 'POST' });
-  root.innerHTML = '<div class="status success">&#10003; Deleted</div>';
-  setTimeout(() => window.close(), 1500);
-}
+const doRestore = (airchivistUrl, videoId) => postVideoAction(`${airchivistUrl}/videos/${videoId}/unhide`,
+  { doing: 'Restoring…', done: 'Restored', failed: 'Restore failed' });
+
+const doDelete = (airchivistUrl, videoId) => postVideoAction(`${airchivistUrl}/videos/${videoId}/delete`,
+  { doing: 'Deleting…', done: 'Deleted', failed: 'Delete failed' });
 
 /**
  * Drive one checkbox that mirrors a server-side boolean.

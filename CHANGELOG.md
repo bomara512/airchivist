@@ -6,6 +6,27 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ## 2026-12-24
 
+### fix: other websites can no longer change or query the library
+
+While Airchivist was running, any website open in the browser could archive, delete, favorite,
+reorder or add videos, and ask whether a video or channel was in the library. One check now
+covers every route (`webapp/callers.py`), and a new route starts out protected.
+
+- Airchivist's own pages can do everything, the extension what it did before, and YouTube pages
+  can only add a video, for the bookmarklet.
+- Opening a video from another website's link still works but isn't counted as a view.
+- No other website can show Airchivist inside its own page, or tell which videos exist by
+  trying to load them.
+- The extension's Restore and Delete said they worked even when they hadn't. They now show
+  the error. Its `localhost` permission, which Firefox had always ignored, is gone.
+
+- Pro: nothing to set up, no secret to keep.
+- Con: opened by a machine name without `--host`, Airchivist is read-only; each page says so.
+- Con: scripts calling it directly need an `Origin` header with Airchivist's own address.
+- Con: opened by network IP, browsers don't say when another site started a request, so a site
+  can still raise view counts and find out whether a video exists.
+- Con: other installed extensions are still accepted, since ours has no fixed ID to check.
+
 ### feature: a new tag page and card menus (tag redesign, stage 2)
 
 The old page put tag cards, groups, a pool of unsorted tags and AI suggestion cards on one

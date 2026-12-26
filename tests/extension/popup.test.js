@@ -602,7 +602,7 @@ describe('doRestore and doDelete', () => {
   const airchivistUrl = 'http://localhost:8080';
 
   test('restore posts to the unhide route and closes the popup', async () => {
-    global.fetch = jest.fn().mockResolvedValue({ json: () => Promise.resolve({}) });
+    global.fetch = jest.fn().mockResolvedValue({ ok: true });
     await popup.doRestore(airchivistUrl, 'abc123');
     expect(global.fetch).toHaveBeenCalledWith(
       `${airchivistUrl}/videos/abc123/unhide`, { method: 'POST' }
@@ -613,7 +613,7 @@ describe('doRestore and doDelete', () => {
   });
 
   test('delete posts to the delete route and closes the popup', async () => {
-    global.fetch = jest.fn().mockResolvedValue({ json: () => Promise.resolve({}) });
+    global.fetch = jest.fn().mockResolvedValue({ ok: true });
     await popup.doDelete(airchivistUrl, 'abc123');
     expect(global.fetch).toHaveBeenCalledWith(
       `${airchivistUrl}/videos/abc123/delete`, { method: 'POST' }
@@ -624,9 +624,21 @@ describe('doRestore and doDelete', () => {
   });
 
   test('the popup does not close before the delay elapses', async () => {
-    global.fetch = jest.fn().mockResolvedValue({ json: () => Promise.resolve({}) });
+    global.fetch = jest.fn().mockResolvedValue({ ok: true });
     await popup.doDelete(airchivistUrl, 'abc123');
     jest.advanceTimersByTime(1499);
+    expect(global.window.close).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['doRestore', { ok: false }, 'Restore failed'], ['doDelete', { ok: false }, 'Delete failed'],
+    ['doRestore', null, 'unreachable'], ['doDelete', null, 'unreachable'],
+  ])('%s says so when it did not work (%j)', async (action, response, message) => {
+    global.fetch = response ? jest.fn().mockResolvedValue(response) : jest.fn().mockRejectedValue(new Error('down'));
+    await popup[action](airchivistUrl, 'abc123');
+    expect(document.querySelector('.status.error').textContent).toContain(message);
+    expect(document.querySelector('.status.success')).toBeNull();
+    jest.advanceTimersByTime(5000);
     expect(global.window.close).not.toHaveBeenCalled();
   });
 });

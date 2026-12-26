@@ -6,8 +6,7 @@
   "permissions": [
     "bookmarks",
     "activeTab",
-    "storage",
-    "http://localhost:*/*"
+    "storage"
   ],
   "background": {
     "scripts": ["background.js"],
