@@ -4,6 +4,17 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-25
+
+### change: links underline on hover instead of turning red
+
+Video titles, channel names and the header links turned red under the mouse. The extension
+colors titles on YouTube green for saved and red for archived, so a red title in the library
+could look like a status. They now keep their color and are underlined.
+
+- Pro: red and green titles only ever mean archived and saved.
+- Con: an underline is a quieter cue than a color change.
+
 ## 2026-12-24
 
 ### fix: other websites can no longer change or query the library
