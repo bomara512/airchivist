@@ -284,62 +284,47 @@ def create_canonical_tag(conn: sqlite3.Connection, name: str) -> int:
     return _inserted_id(cursor)
 
 
-def collapse_case_variants(conn: sqlite3.Connection) -> int:
-    """Merge tag rows that differ only in case into a single lowercase row.
 
+
+def collapse_case_variants(conn: sqlite3.Connection) -> tuple[int, int]:
+    """Lowercase every tag name, merging rows that differ only in case.
+
+    Compares names in Python: SQLite's LOWER() only knows English letters.
     Winner selection per group: canonical tag > most video associations > lowest id.
-    Returns the number of tag rows deleted.
+    Returns how many rows were merged away and how many were renamed.
     """
-    groups = conn.execute("""
-        SELECT LOWER(name) AS low, GROUP_CONCAT(id) AS id_list
-        FROM tags
-        GROUP BY LOWER(name)
-        HAVING COUNT(*) > 1
+    rows = conn.execute("""
+        SELECT t.id, t.name FROM tags t LEFT JOIN video_tags vt ON vt.tag_id_fk = t.id
+         GROUP BY t.id ORDER BY t.is_canonical DESC, COUNT(vt.video_id_fk) DESC, t.id
     """).fetchall()
+    groups: dict[str, list[tuple[int, str]]] = {}
+    for tag_id, name in rows:
+        groups.setdefault(name.lower(), []).append((tag_id, name))
 
-    if not groups:
-        return 0
-
-    deleted = 0
-    for group in groups:
-        low = group[0]
-        ids = [int(x) for x in group[1].split(",")]
-
-        candidates = conn.execute("""
-            SELECT t.id, COUNT(vt.video_id_fk) AS vc
-            FROM tags t
-            LEFT JOIN video_tags vt ON vt.tag_id_fk = t.id
-            WHERE t.id IN ({ph})
-            GROUP BY t.id
-            ORDER BY t.is_canonical DESC, vc DESC, t.id ASC
-        """.format(ph=",".join("?" * len(ids))), ids).fetchall()
-
-        winner_id = candidates[0][0]
-        loser_ids = [c[0] for c in candidates[1:]]
-
-        for loser_id in loser_ids:
-            conn.execute("""
-                INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk)
-                SELECT video_id_fk, ? FROM video_tags WHERE tag_id_fk = ?
-            """, (winner_id, loser_id))
-            conn.execute("""
-                UPDATE OR IGNORE tag_aliases SET canonical_tag_id = ?
-                WHERE canonical_tag_id = ?
-            """, (winner_id, loser_id))
-            conn.execute("""
-                INSERT OR IGNORE INTO tag_group_members (group_id, canonical_tag_id)
-                SELECT group_id, ? FROM tag_group_members WHERE canonical_tag_id = ?
-            """, (winner_id, loser_id))
-            conn.execute(
-                "UPDATE OR IGNORE video_tag_edits SET tag_id_fk = ? WHERE tag_id_fk = ?",
-                (winner_id, loser_id),
-            )
-            conn.execute("DELETE FROM tags WHERE id = ?", (loser_id,))
-            deleted += 1
-
-        conn.execute("UPDATE tags SET name = ? WHERE id = ?", (low, winner_id))
-
-    # Lowercase any remaining single-variant mixed-case names (safe after dedup above)
-    conn.execute("UPDATE tags SET name = LOWER(name) WHERE name != LOWER(name)")
-    conn.commit()
-    return deleted
+    merged = renamed = 0
+    with conn:
+        for lowered, ((winner_id, winner_name), *losers) in groups.items():
+            for loser_id, _ in losers:
+                ids = (winner_id, loser_id)
+                conn.execute("INSERT OR IGNORE INTO video_tags (video_id_fk, tag_id_fk) "
+                             "SELECT video_id_fk, ? FROM video_tags WHERE tag_id_fk = ?", ids)
+                conn.execute("INSERT OR IGNORE INTO tag_group_members (group_id, canonical_tag_id) "
+                             "SELECT group_id, ? FROM tag_group_members WHERE canonical_tag_id = ?", ids)
+                for table, column in (("tag_aliases", "canonical_tag_id"), ("video_tag_edits", "tag_id_fk"),
+                                      ("tag_exclusions", "tag_id_fk"), ("tag_exclusions", "youtube_tag_id_fk")):
+                    conn.execute(f"UPDATE OR IGNORE {table} SET {column} = ? WHERE {column} = ?", ids)
+                conn.execute("DELETE FROM tags WHERE id = ?", (loser_id,))
+                merged += 1
+            if winner_name != lowered:
+                conn.execute("UPDATE tags SET name = ? WHERE id = ?", (lowered, winner_id))
+                renamed += 1
+            if losers:  # an exclusion can't stand against the Tag's own name, or what it includes
+                conn.execute("""
+                    DELETE FROM tag_exclusions
+                     WHERE :id IN (tag_id_fk, youtube_tag_id_fk)
+                       AND (tag_id_fk = youtube_tag_id_fk OR EXISTS (
+                            SELECT 1 FROM tag_aliases a JOIN tags y ON y.id = tag_exclusions.youtube_tag_id_fk
+                             WHERE a.canonical_tag_id = tag_exclusions.tag_id_fk AND a.match_type = 'exact'
+                               AND LOWER(a.pattern) = y.name))
+                """, {"id": winner_id})
+    return merged, renamed

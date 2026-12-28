@@ -4,6 +4,18 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-27
+
+### fix: tags saved with a non-English capital letter can be sorted
+
+A few old YouTube tags starting with a Cyrillic, Icelandic or Vietnamese capital could not be
+sorted or excluded on the tag page. `--normalize-tags` skipped them, because it lowercased
+names in SQLite, which only knows English letters. It now does it in Python.
+
+- It also keeps exclusions when it merges two spellings; it used to drop them.
+- Pro: new names were already saved correctly, so running it once is enough.
+- Con: it is still a command to run, not something that happens at startup.
+
 ## 2026-12-25
 
 ### change: links underline on hover instead of turning red

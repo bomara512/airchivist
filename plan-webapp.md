@@ -161,7 +161,8 @@ def init_webapp_tables(db_path: str) -> None   # creates webapp extension tables
                                                 # ADD COLUMN entry correctly no-ops afterward; a brand-new database has
                                                 # neither column yet, so the rename fails harmlessly and the ADD COLUMN
                                                 # entry creates it fresh instead.
-def collapse_case_variants(conn) -> int        # one-time admin: merges case-duplicate tags; NOT called at startup
+def collapse_case_variants(conn) -> tuple[int, int]  # one-time admin: lowercases names in Python, merging duplicates;
+                                                # returns (merged, renamed); NOT called at startup
 
 # Constants (enums)
 # crawler/models.py: FetchStatus(StrEnum) — PENDING, OK, ERROR, PRIVATE, DELETED
@@ -699,7 +700,7 @@ Options:
   --host HOST   Host to bind to (default: 127.0.0.1)
   --port PORT   Port to listen on (default: 5000)
   --debug       Enable Flask debug mode (auto-reload)
-  --normalize-tags  Merge case-duplicate tags and exit (one-time admin)
+  --normalize-tags  Lowercase tag names, merging ones that differ only in case, and exit (one-time admin)
   --migrate-computed-tags [--apply]  Convert stored Tag links to computed Tags and exit (one-time; dry run without --apply)
   --review-tag-overlaps [--dry-run]  Merge or separate Tags whose name another Tag includes, one by one, and exit
   -h, --help    Show this message and exit
@@ -1087,7 +1088,7 @@ def main():
     parser.add_argument('--port', type=int, default=5000)
     parser.add_argument('--debug', action='store_true')
     parser.add_argument('--normalize-tags', action='store_true',
-                        help='Merge case-duplicate tags and exit')
+                        help='Lowercase tag names, merging case duplicates, and exit')
     args = parser.parse_args()
 
     if not args.db.exists():
@@ -1095,8 +1096,8 @@ def main():
         sys.exit(1)
 
     if args.normalize_tags:
-        deleted = collapse_case_variants(open_conn(str(args.db)))
-        print(f"Merged {deleted} duplicate tag row(s).")
+        merged, renamed = collapse_case_variants(open_conn(str(args.db)))
+        print(f"Merged {merged} duplicate tags and lowercased {renamed} names.")
         return
 
     app = create_app(str(args.db))

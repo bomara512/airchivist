@@ -71,7 +71,7 @@ def main(args=None):
     parser.add_argument("--port", type=int, default=5000, help="Bind port (default: 5000)")
     parser.add_argument("--debug", action="store_true", help="Enable Flask debug mode")
     parser.add_argument("--normalize-tags", action="store_true",
-                        help="Merge case-duplicate tags and exit (one-time maintenance)")
+                        help="Lowercase tag names, merging ones that differ only in case, and exit")
     parser.add_argument("--migrate-computed-tags", action="store_true",
                         help="Convert stored Tag links to computed Tags and exit (one-time; "
                              "a dry run unless --apply). Run it before adding videos or changing any tag or rule")
@@ -96,8 +96,8 @@ def main(args=None):
 
     if parsed.normalize_tags:
         with closing(_open_for_maintenance(parsed.db)) as conn:
-            deleted = collapse_case_variants(conn)
-        print(f"Merged {deleted} duplicate tag row(s).")
+            merged, renamed = collapse_case_variants(conn)
+        print(f"Merged {merged} duplicate tags and lowercased {renamed} names.")
         return
 
     if parsed.migrate_computed_tags:

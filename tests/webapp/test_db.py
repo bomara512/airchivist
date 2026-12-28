@@ -1557,3 +1557,30 @@ def test_collapsing_case_variants_keeps_hand_edits(db_conn):
     collapse_case_variants(db_conn)
     assert get_canonical_tags_for_video(db_conn, "aaaaaaaaaa2") == ["folk"]
     assert winner == db_conn.execute("SELECT id FROM tags WHERE name = 'folk'").fetchone()[0]
+
+
+def test_collapsing_case_variants_handles_every_alphabet(db_conn):
+    db_conn.executescript("""
+        INSERT INTO tags (id, name) VALUES (20, 'Музыка'), (21, 'Ólafur'), (22, 'ólafur'), (23, 'Jazz');
+        INSERT INTO video_tags VALUES (1, 20), (1, 21), (2, 22), (3, 22);
+    """)
+    assert collapse_case_variants(db_conn) == (1, 2)
+    names = {r[0]: r[1] for r in db_conn.execute("SELECT id, name FROM tags WHERE id >= 20")}
+    assert names == {20: "музыка", 22: "ólafur", 23: "jazz"}
+    assert [r[0] for r in db_conn.execute(
+        "SELECT video_id_fk FROM video_tags WHERE tag_id_fk = 22 ORDER BY 1")] == [1, 2, 3]
+    assert collapse_case_variants(db_conn) == (0, 0)
+
+
+def test_collapsing_case_variants_keeps_exclusions(db_conn):
+    db_conn.executescript("""
+        INSERT INTO tags (id, name, is_canonical) VALUES (20, 'folk', 1), (21, 'Folk', 0), (22, 'rock', 1),
+            (23, 'Live', 0), (24, 'live', 0);
+        INSERT INTO video_tags VALUES (1, 24);
+        INSERT INTO tag_aliases (pattern, canonical_tag_id) VALUES ('live', 20);
+        INSERT INTO tag_exclusions (tag_id_fk, youtube_tag_id_fk) VALUES (20, 21), (20, 23), (22, 23);
+    """)
+    collapse_case_variants(db_conn)
+    # folk can't exclude its own name, nor what it includes; rock still excludes "live".
+    assert [tuple(r) for r in db_conn.execute(
+        "SELECT tag_id_fk, youtube_tag_id_fk FROM tag_exclusions")] == [(22, 24)]
