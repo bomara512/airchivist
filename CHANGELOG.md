@@ -6,6 +6,14 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ## 2026-12-28
 
+### chore: GitHub runs the tests on every push
+
+Both suites, ruff and mypy, from a clean Linux setup, on Python 3.12 and 3.14. A Python warning fails the run.
+
+- Pro: catches a missing package or a Python 3.12 problem, which an existing setup on one Mac can't.
+- Con: it reports after the push rather than stopping it, and doesn't try the extension in Firefox.
+- Con: warnings from the JavaScript tests still have to be noticed by eye.
+
 ### change: Explore shows 20 channels, as many as Rediscover shows videos
 
 It showed six, a number chosen when Explore was going to be plain cards rather than a scrolling shelf. The

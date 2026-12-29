@@ -271,6 +271,8 @@ some other way, and every prior editor of the README did too.
   (setup, demo, tests, ingest, etc.), verify it in a clean environment —
   a fresh venv and/or `rm -rf node_modules` — not just in your existing
   dev environment, which already has stray tooling installed.
+- `.github/workflows/tests.yml` runs the README's test and lint commands from a clean checkout on every
+  push. When one of those commands changes, change it there too, and keep logic out of that file.
 - If a command depends on a file the Setup section doesn't install
   (`requirements-dev.txt`, `package.json` devDependencies, an optional
   extras group), the README step for that command must say so explicitly.

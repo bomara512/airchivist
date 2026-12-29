@@ -243,6 +243,10 @@ The Python tests never use the network; one that tries fails.
 A warning from either suite counts as a failure here, not as cleanup for
 later — see `CLAUDE.md`.
 
+GitHub runs both suites, and the checks below, on every push. It starts from a clean Linux setup, on
+Python 3.12 (the oldest supported) and 3.14. The result is beside each commit, and the settings are in
+`.github/workflows/tests.yml`.
+
 ## Linting and type checking
 
 `ruff` is the linter and `mypy` the type checker, both configured in

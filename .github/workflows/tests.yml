@@ -1,0 +1,54 @@
+# Runs the README's test and lint commands from a clean checkout on every push.
+# Only commands here, no logic: the same ones have to work on anyone's computer.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:  # a "Run workflow" button, for trying again without a push
+
+permissions:
+  contents: read
+
+concurrency:  # a newer push to the same branch replaces a run still going
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false  # show whether the other version passes too
+      matrix:
+        python-version: ["3.12", "3.14"]  # the oldest supported, and the newest
+    steps:
+      # Pinned to exact commits, because a tag can be moved to different code later.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: mypy
+      - run: python -m pytest -q -W error  # a warning fails the run
+
+  javascript:
+    name: JavaScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci  # npm install, but exactly what package-lock.json lists
+      - run: npm test
