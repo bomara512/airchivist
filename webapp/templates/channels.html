@@ -18,6 +18,10 @@
       <input type="checkbox" name="has_videos" value="1" {% if has_videos %}checked{% endif %}>
       Has saved videos
     </label>
+    <label class="filter-check">
+      <input type="checkbox" name="favorites" value="1" {% if favorites_only %}checked{% endif %}>
+      Favorites
+    </label>
   </div>
 </form>
 

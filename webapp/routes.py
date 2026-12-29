@@ -79,36 +79,33 @@ def channels():
     sort_by, sort_dir = _CHANNEL_SORT_PRESETS[sort]
     search = request.args.get("search") or None
     has_videos = request.args.get("has_videos") == "1"
+    favorites = request.args.get("favorites") == "1"
     is_fragment = bool(request.headers.get("HX-Request"))
-    # A search is one list of results. Otherwise starred channels have their own section,
-    # so the list below leaves them out.
-    filters = dict(search=search, has_videos=has_videos)
-    is_search = bool(search or has_videos)
-    listed = dict(**filters, starred=None if is_search else False)
+    filters = dict(search=search, has_videos=has_videos, favorites_only=favorites)
+    is_search = bool(search or has_videos or favorites)
 
     # "Load more" says how many are already in the list, rather than which page it wants:
-    # archiving and starring take channels out, and page 2 would then skip as many.
-    total = _db.count_channels(g.db, **listed)
+    # archiving takes channels out, and page 2 would then skip as many.
+    total = _db.count_channels(g.db, **filters)
     offset = min(max(request.args.get("offset", 0, type=int), 0), total)
     template_vars = dict(
-        channels=_db.get_channels_page(g.db, sort_by=sort_by, sort_dir=sort_dir, **listed,
+        channels=_db.get_channels_page(g.db, sort_by=sort_by, sort_dir=sort_dir, **filters,
                                        offset=offset, page_size=PAGE_SIZE),
-        more_url=url_for("main.channels", sort=sort, search=search, has_videos=int(has_videos) or None, append=1)
+        more_url=url_for("main.channels", sort=sort, search=search, has_videos=int(has_videos) or None,
+                         favorites=int(favorites) or None, append=1)
         if offset + PAGE_SIZE < total else None,
         current_sort=sort,
         current_search=search,
         has_videos=has_videos,
+        favorites_only=favorites,
         is_search=is_search,
     )
     if is_fragment and request.args.get("append") == "1":
         return render_template("_channels_load_more.html", **template_vars)
 
-    template_vars["channel_count"] = _db.count_channels(g.db, **filters)
+    template_vars["channel_count"] = total
     template_vars["archived_count"] = _db.count_channels(g.db, archived=True)
-    if not is_search:
-        template_vars["starred"] = _db.get_channels_page(
-            g.db, sort_by=sort_by, sort_dir=sort_dir, starred=True, page_size=None)
-        template_vars["explore"] = _db.get_explore(g.db, new_visit=not is_fragment)
+    template_vars["explore"] = _db.get_explore(g.db, new_visit=not is_fragment)
     if is_fragment and request.args.get("part") == "top":
         return render_template("_channels_top.html", **template_vars)
     return render_template("_channels_container.html" if is_fragment else "channels.html",
@@ -255,27 +252,27 @@ def api_channel_add():
     return {"status": ApiStatus.ADDED, "channel_name": meta.channel_name}
 
 
-@bp.route("/api/channel/star/add", methods=["POST", "OPTIONS"])
+@bp.route("/api/channel/favorite/add", methods=["POST", "OPTIONS"])
 @open_to(Caller.EXTENSION)
 @channel_api_route
-def api_channel_star_add(channel):
-    _db.set_channel_starred(g.db, channel["channel_id"], True)
+def api_channel_favorite_add(channel):
+    _db.set_channel_favorite(g.db, channel["channel_id"], True)
     return {"status": ApiStatus.ADDED}
 
 
-@bp.route("/api/channel/star/remove", methods=["POST", "OPTIONS"])
+@bp.route("/api/channel/favorite/remove", methods=["POST", "OPTIONS"])
 @open_to(Caller.EXTENSION)
 @channel_api_route
-def api_channel_star_remove(channel):
-    _db.set_channel_starred(g.db, channel["channel_id"], False)
+def api_channel_favorite_remove(channel):
+    _db.set_channel_favorite(g.db, channel["channel_id"], False)
     return {"status": ApiStatus.REMOVED}
 
 
-@bp.route("/api/channel/star/status", methods=["POST", "OPTIONS"])
+@bp.route("/api/channel/favorite/status", methods=["POST", "OPTIONS"])
 @open_to(Caller.EXTENSION)
 @channel_api_route
-def api_channel_star_status(channel):
-    return {"is_starred": bool(channel["is_starred"])}
+def api_channel_favorite_status(channel):
+    return {"is_favorite": bool(channel["is_favorite"])}
 
 
 @bp.route("/api/channel/hide", methods=["POST", "OPTIONS"])

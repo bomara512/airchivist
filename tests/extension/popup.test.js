@@ -769,21 +769,21 @@ describe('renderChannelState', () => {
     [url.replace(airchivistUrl, ''), JSON.parse(opts.body).url]);
   const rootText = () => root.textContent.trim();
 
-  test('a saved channel shows whether it is starred, and changes it', async () => {
+  test('a saved channel shows whether it is a favorite, and changes it', async () => {
     global.fetch = mockFetchRouter([
-      ['/api/channel/star/status', () => jsonResponse({ is_starred: true })],
-      ['/api/channel/star/remove', () => jsonResponse({ status: 'removed' })],
+      ['/api/channel/favorite/status', () => jsonResponse({ is_favorite: true })],
+      ['/api/channel/favorite/remove', () => jsonResponse({ status: 'removed' })],
     ]);
     popup.renderChannelState(root, airchivistUrl, channelUrl, 'T',
       { status: 'exists', channel_name: 'C', channel_url: SAVED });
-    const star = document.getElementById('chk-star');
-    expect(star.disabled).toBe(true);
+    const favorite = document.getElementById('chk-favorite');
+    expect(favorite.disabled).toBe(true);
     await flushPromises();
-    expect([star.disabled, star.checked]).toEqual([false, true]);
-    star.click();
+    expect([favorite.disabled, favorite.checked]).toEqual([false, true]);
+    favorite.click();
     await flushPromises();
-    expect(star.checked).toBe(false);
-    expect(sent()).toEqual([['/api/channel/star/status', SAVED], ['/api/channel/star/remove', SAVED]]);
+    expect(favorite.checked).toBe(false);
+    expect(sent()).toEqual([['/api/channel/favorite/status', SAVED], ['/api/channel/favorite/remove', SAVED]]);
   });
 
   test.each([
@@ -793,7 +793,7 @@ describe('renderChannelState', () => {
   ])('%s: %s', async (status, button, path, says) => {
     const press = async answer => {
       global.fetch = mockFetchRouter([
-        ['/api/channel/star/status', () => jsonResponse({ is_starred: false })],
+        ['/api/channel/favorite/status', () => jsonResponse({ is_favorite: false })],
         [`/api/channel/${path}`, answer],
       ]);
       popup.renderChannelState(root, airchivistUrl, channelUrl, 'T',

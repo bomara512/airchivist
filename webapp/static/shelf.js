@@ -3,7 +3,7 @@
 
 /** `first` is which card starts at the left. Returns the running shelf: call `redraw` after
  * its cards change, and `stop` before its element is replaced. */
-function startShelf(shelf, { collapsed = false, first = 0 } = {}) {
+function startShelf(shelf, { collapsed = shelf.classList.contains('collapsed'), first = 0 } = {}) {
   const GAP = 16; // matches 1rem gap in .shelf-track
   const listening = new AbortController();
   const track = shelf.querySelector('.shelf-track');

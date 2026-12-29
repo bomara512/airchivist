@@ -5,7 +5,7 @@ from crawler.models import ChannelMetadata, bookmarked_channel_match, normalize_
 
 _DETAIL_COLUMNS = (
     "channel_id, channel_name, channel_url, description, subscriber_count, thumbnail_url, "
-    "source_url, handle, fetch_error, fetch_status, date_added, is_starred, is_hidden"
+    "source_url, handle, fetch_error, fetch_status, date_added, is_favorite, is_hidden"
 )
 
 
@@ -92,29 +92,28 @@ _CHANNEL_SORT_COLUMNS = {
 # not be the channel's own; any of the videos' names finds them all, so MAX just picks one.
 CARD_SELECT = """
     SELECT c.channel_id, c.channel_name, c.channel_url, c.description, c.subscriber_count,
-           c.thumbnail_url, c.date_added, c.is_starred, c.date_last_opened, c.explore_since,
+           c.thumbnail_url, c.date_added, c.is_favorite, c.date_last_opened, c.explore_since,
            COUNT(v.id) AS video_count, MAX(v.channel_name) AS videos_channel_name
       FROM channels c
       LEFT JOIN videos v ON v.channel_id = c.channel_id AND v.is_hidden = 0 AND v.fetch_status = 'ok'
 """
 
 
-def _channel_filters(search: str | None, has_videos: bool, starred: bool | None, archived: bool) -> tuple[str, list]:
+def _channel_filters(search: str | None, has_videos: bool, favorites_only: bool, archived: bool) -> tuple[str, list]:
     """The WHERE, GROUP BY and HAVING shared by the page query and the count."""
     clauses = ["c.source_url IS NOT NULL", "c.is_hidden = ?"]
     params: list = [archived]
     if search:
         clauses.append("c.channel_name LIKE '%' || ? || '%'")
         params.append(search)
-    if starred is not None:
-        clauses.append("c.is_starred = ?")
-        params.append(starred)
+    if favorites_only:
+        clauses.append("c.is_favorite = 1")
     having = " HAVING COUNT(v.id) > 0" if has_videos else ""
     return f" WHERE {' AND '.join(clauses)} GROUP BY c.channel_id{having}", params
 
 
 def get_channels_page(conn: sqlite3.Connection, *, sort_by: str = "video_count", sort_dir: str = "desc",
-                      search: str | None = None, has_videos: bool = False, starred: bool | None = None,
+                      search: str | None = None, has_videos: bool = False, favorites_only: bool = False,
                       archived: bool = False, offset: int = 0, page_size: int | None = 100) -> list[dict]:
     """Bookmarked channels after the first `offset`, all of them with `page_size=None`."""
     if sort_by not in _CHANNEL_SORT_COLUMNS:
@@ -122,7 +121,7 @@ def get_channels_page(conn: sqlite3.Connection, *, sort_by: str = "video_count",
     if sort_dir not in ("asc", "desc"):
         raise ValueError(f"invalid sort_dir: {sort_dir}")
 
-    filters, params = _channel_filters(search, has_videos, starred, archived)
+    filters, params = _channel_filters(search, has_videos, favorites_only, archived)
     col = _CHANNEL_SORT_COLUMNS[sort_by]
     # NULLs (e.g. subscriber_count) sort last regardless of direction; stable tiebreak on name.
     sql = f"{CARD_SELECT}{filters} ORDER BY {col} IS NULL, {col} {sort_dir.upper()}, c.channel_name ASC"
@@ -131,19 +130,19 @@ def get_channels_page(conn: sqlite3.Connection, *, sort_by: str = "video_count",
 
 
 def count_channels(conn: sqlite3.Connection, *, search: str | None = None, has_videos: bool = False,
-                   starred: bool | None = None, archived: bool = False) -> int:
+                   favorites_only: bool = False, archived: bool = False) -> int:
     """How many channels `get_channels_page` would list on all its pages."""
-    filters, params = _channel_filters(search, has_videos, starred, archived)
+    filters, params = _channel_filters(search, has_videos, favorites_only, archived)
     return conn.execute(f"SELECT COUNT(*) FROM ({CARD_SELECT}{filters})", params).fetchone()[0]
 
 
-def set_channel_starred(conn: sqlite3.Connection, channel_id: str, value: bool) -> None:
-    conn.execute("UPDATE channels SET is_starred = ? WHERE channel_id = ?", (value, channel_id))
+def set_channel_favorite(conn: sqlite3.Connection, channel_id: str, value: bool) -> None:
+    conn.execute("UPDATE channels SET is_favorite = ? WHERE channel_id = ?", (value, channel_id))
     conn.commit()
 
 
 def archive_channel(conn: sqlite3.Connection, channel_id: str) -> None:
-    """Put a channel away. Its videos, and its star, are left as they are."""
+    """Put a channel away. Its videos, and whether it is a favorite, are left as they are."""
     conn.execute("UPDATE channels SET is_hidden = 1, date_hidden = ? WHERE channel_id = ?",
                  (datetime.now(UTC).isoformat(), channel_id))
     conn.commit()

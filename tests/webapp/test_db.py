@@ -41,7 +41,7 @@ from webapp.db import (
     record_visit,
     remove_video_tag,
     restore_channel,
-    set_channel_starred,
+    set_channel_favorite,
     set_watched,
     upsert_channel,
 )
@@ -1296,17 +1296,16 @@ class TestKeptChannels:
         _keep(db_conn, "UCother", source_url=None)
         assert self._ids(db_conn) == ["UCkept"]
 
-    def test_starred_and_archived_channels_have_their_own_lists(self, db_conn):
+    def test_favorites_and_archived_channels(self, db_conn):
         _keep(db_conn, "UCa", "UCb", "UCc", "UCd")
-        set_channel_starred(db_conn, "UCb", True)
-        set_channel_starred(db_conn, "UCc", True)
+        set_channel_favorite(db_conn, "UCb", True)
+        set_channel_favorite(db_conn, "UCc", True)
         archive_channel(db_conn, "UCc")
         assert self._ids(db_conn) == ["UCa", "UCb", "UCd"]
-        assert self._ids(db_conn, starred=True) == ["UCb"]
-        assert self._ids(db_conn, starred=False) == ["UCa", "UCd"]
+        assert self._ids(db_conn, favorites_only=True) == ["UCb"]
         assert self._ids(db_conn, archived=True) == ["UCc"]
-        set_channel_starred(db_conn, "UCb", False)
-        assert self._ids(db_conn, starred=True) == []
+        set_channel_favorite(db_conn, "UCb", False)
+        assert self._ids(db_conn, favorites_only=True) == []
 
     def test_counts_the_videos_the_library_would_list(self, db_conn):
         _keep(db_conn, "UCa", "UCb")
@@ -1347,7 +1346,7 @@ class TestKeptChannels:
     def test_restoring_puts_a_channel_back_as_it_was(self, db_conn):
         _keep(db_conn, "UCa")
         _save_video(db_conn, "v1", "UCa")
-        set_channel_starred(db_conn, "UCa", True)
+        set_channel_favorite(db_conn, "UCa", True)
         before, videos = get_channel(db_conn, "UCa"), _videos(db_conn)
         archive_channel(db_conn, "UCa")
         archived = db_conn.execute("SELECT is_hidden, date_hidden FROM channels").fetchone()
@@ -1370,12 +1369,12 @@ class TestKeptChannels:
 
     def test_fetching_a_channel_again_keeps_what_the_user_chose(self, db_conn):
         _keep(db_conn, "UCa", date_added="2021-03-04")
-        set_channel_starred(db_conn, "UCa", True)
+        set_channel_favorite(db_conn, "UCa", True)
         archive_channel(db_conn, "UCa")
         meta = ChannelMetadata(channel_id="UCa", channel_name="A", channel_url="u")
         upsert_channel(db_conn, meta, source_url="https://www.youtube.com/@other")
         row = get_bookmarked_channel(db_conn, "u") or get_channel(db_conn, "UCa")
-        assert (row["is_starred"], row["is_hidden"], row["date_added"]) == (1, 1, "2021-03-04")
+        assert (row["is_favorite"], row["is_hidden"], row["date_added"]) == (1, 1, "2021-03-04")
 
     def test_bookmarking_a_channel_that_was_only_known_dates_it_today(self, db_conn):
         _keep(db_conn, "UCa", source_url=None, date_added="2020-01-01")
@@ -1389,7 +1388,7 @@ class TestKeptChannels:
         assert as_utc(get_channels_page(db_conn)[0]["date_last_opened"])
 
     def test_an_older_database_gains_the_columns_and_keeps_its_rows(self, db_conn, tmp_path):
-        new = ("is_starred", "is_hidden", "date_hidden", "date_last_opened", "date_last_explored", "explore_since")
+        new = ("is_favorite", "is_hidden", "date_hidden", "date_last_opened", "date_last_explored", "explore_since")
         _keep(db_conn, "UCa", description="kept")
         for column in new:
             db_conn.execute(f"ALTER TABLE channels DROP COLUMN {column}")
@@ -1398,7 +1397,21 @@ class TestKeptChannels:
         for _ in range(2):
             init_webapp_tables(str(tmp_path / "test.db"))
             after = dict(db_conn.execute("SELECT * FROM channels").fetchone())
-            assert after == {**before, **dict.fromkeys(new), "is_starred": 0, "is_hidden": 0}
+            assert after == {**before, **dict.fromkeys(new), "is_favorite": 0, "is_hidden": 0}
+
+    @pytest.mark.parametrize("both", [False, True])
+    def test_starred_channels_become_favorites(self, db_conn, tmp_path, both):
+        """`both` is a library an older Airchivist opened again after the rename."""
+        _keep(db_conn, "UCa", "UCb")
+        if both:
+            db_conn.execute("ALTER TABLE channels ADD COLUMN is_starred BOOLEAN NOT NULL DEFAULT 0")
+        else:
+            db_conn.execute("ALTER TABLE channels RENAME COLUMN is_favorite TO is_starred")
+        db_conn.execute("UPDATE channels SET is_starred = 1 WHERE channel_id = 'UCb'")
+        db_conn.commit()
+        init_webapp_tables(str(tmp_path / "test.db"))
+        rows = [dict(r) for r in db_conn.execute("SELECT * FROM channels ORDER BY channel_id")]
+        assert [r["is_favorite"] for r in rows] == [0, 1] and "is_starred" not in rows[0]
 
 
 class TestSetWatched:

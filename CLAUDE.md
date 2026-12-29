@@ -139,6 +139,8 @@ shared code, unless there is a reason not to.
 - Write in the design: "Closest existing: X. Same: … Different, and why: …", covering layout,
   where the actions sit, collapsing and scrolling, empty and archived states, and the wording.
   Ask the user about the differences, not about the resemblance.
+- Reuse the existing button, card or style itself; don't draw a similar one. (The channels' ★ was drawn
+  separately, and came out hollow where the videos' is solid.)
 - Show the user a picture or a clickable demo beside the existing part before building. A text
   sketch hides exactly this kind of mismatch.
 - On 2026-12-28 the channels design compared Explore with the Rediscover shelf, but only on how

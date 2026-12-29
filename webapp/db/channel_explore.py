@@ -1,7 +1,7 @@
 """Explore: the six channels put in front of the user until they are dealt with.
 
 `explore_since` is when a channel joined the six; it is set only while a channel is showing.
-`date_last_explored` is when it last left them. Starring or archiving a channel hides it from
+`date_last_explored` is when it last left them. Favoriting or archiving a channel hides it from
 Explore without clearing `explore_since`, so that undoing it brings the channel straight back.
 The next visit to the page makes it final.
 
@@ -16,8 +16,8 @@ from webapp.db.channels import CARD_SELECT
 
 EXPLORE_SIZE = 6
 
-_CAN_SHOW = "c.source_url IS NOT NULL AND c.is_starred = 0 AND c.is_hidden = 0"
-_DEALT_WITH = "c.is_starred = 1 OR c.is_hidden = 1 OR c.date_last_opened > c.explore_since"
+_CAN_SHOW = "c.source_url IS NOT NULL AND c.is_favorite = 0 AND c.is_hidden = 0"
+_DEALT_WITH = "c.is_favorite = 1 OR c.is_hidden = 1 OR c.date_last_opened > c.explore_since"
 
 
 def _ids(conn: sqlite3.Connection, sql: str, *params) -> list[str]:

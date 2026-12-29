@@ -1,4 +1,4 @@
-/* The Channels page and its Archived page: star, archive, restore, delete, and Explore. */
+/* The Channels page and its Archived page: favorite, archive, restore, delete, and Explore. */
 'use strict';
 
 // Browsers get these from tag-shared.js and shelf.js, loaded before this file.
@@ -28,13 +28,13 @@ function startChannels({ reload = () => location.reload() } = {}) {
 
   const cards = (id, within = '') =>
     [...document.querySelectorAll(`${within} [data-channel-id="${CSS.escape(id)}"]`)];
-  const isSearch = () => !!document.querySelector('#channel-top [data-search]');
 
-  function showStar(id, starred) {
+  function showFavorite(id, favorite) {
     for (const card of cards(id)) {
-      const star = card.querySelector('[data-act="star"]');
-      star.setAttribute('aria-pressed', String(starred));
-      star.title = starred ? 'Unstar' : 'Star';
+      const button = card.querySelector('[data-act="favorite"]');
+      button.classList.toggle('favorite-btn--active', favorite);
+      button.setAttribute('aria-pressed', String(favorite));
+      button.title = favorite ? 'Remove from favorites' : 'Add to favorites';
     }
   }
   const enableArchive = (id, enabled) => cards(id).forEach(card => {
@@ -51,10 +51,11 @@ function startChannels({ reload = () => location.reload() } = {}) {
     shelf = found && startShelf(found, state);
   }
   showShelf();
-  // A search, or the browser's Back, replaces it.
-  for (const type of ['htmx:oobAfterSwap', 'htmx:afterSettle', 'htmx:historyRestore']) on(type, () => showShelf());
+  // A search, or the browser's Back, replaces it. Not on htmx:oobAfterSwap: until it settles,
+  // the new shelf has the old one's class, so it isn't yet collapsed or open as it will be.
+  for (const type of ['htmx:afterSettle', 'htmx:historyRestore']) on(type, () => showShelf());
 
-  /** The heading's count, Explore and Starred. The list below keeps its loaded pages. */
+  /** The heading's count, and Explore. The list below keeps its loaded pages. */
   async function reloadTop(shelfState) {
     const query = new URLSearchParams(location.search);
     query.set('part', 'top');
@@ -93,24 +94,26 @@ function startChannels({ reload = () => location.reload() } = {}) {
     say(message, tryUndo);
   }
 
-  function setStar(card, starred) {
-    showStar(card.id, starred);  // at once, so a second click asks for the opposite
+  function setFavorite(card, favorite) {
+    showFavorite(card.id, favorite);  // at once, so a second click asks for the opposite
     inTurn(async () => {
       try {
-        await send(starred ? 'star/add' : 'star/remove', card);
+        await send(favorite ? 'favorite/add' : 'favorite/remove', card);
       } catch (err) {
-        showStar(card.id, !starred);
+        showFavorite(card.id, !favorite);
         throw err;
       }
-      const putBack = starred && !isSearch() ? takeOut(card.id) : null;
-      offerUndo(`${starred ? 'Starred' : 'Unstarred'} ${card.name}`, async () => {
-        await send(starred ? 'star/remove' : 'star/add', card);
-        say('');
-        const isBack = putBack?.();
-        showStar(card.id, !starred);
-        if (!isSearch()) await (isBack ? reloadTop() : reloadAll());
-      });
-      if (!isSearch()) await (starred ? reloadTop() : reloadAll());
+      // In the list the card stays put, and a click takes it back. On Explore it leaves.
+      if (card.place === 'explore') {
+        if (!favorite) say('');
+        else offerUndo(`Added ${card.name} to favorites`, async () => {
+          await send('favorite/remove', card);
+          say('');
+          showFavorite(card.id, false);
+          await reloadTop();
+        });
+      }
+      await reloadTop();
     });
   }
 
@@ -141,7 +144,7 @@ function startChannels({ reload = () => location.reload() } = {}) {
   });
 
   const actions = {
-    star: (card, button) => setStar(card, button.getAttribute('aria-pressed') !== 'true'),
+    favorite: (card, button) => setFavorite(card, button.getAttribute('aria-pressed') !== 'true'),
     archive,
     restore: card => thenReload('unhide', card),
     delete: card => window.confirmDelete({ ...DELETE_WARNING, onConfirm: () => thenReload('delete', card) }),
@@ -175,7 +178,7 @@ function startChannels({ reload = () => location.reload() } = {}) {
     if (!button || !(button.dataset.act in actions)) return;
     const el = button.closest('[data-channel-id]');
     actions[button.dataset.act](
-      el && { id: el.dataset.channelId, url: el.dataset.channelUrl, name: el.dataset.name }, button);
+      el && { id: el.dataset.channelId, url: el.dataset.channelUrl, name: el.dataset.name, place: el.dataset.place }, button);
   });
 
   return { stop: () => { listening.abort(); shelf?.stop(); clearTimeout(noticeTimer); } };

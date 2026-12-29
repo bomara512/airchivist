@@ -376,18 +376,18 @@ function renderChannelState(root, airchivistUrl, channelUrl, tabTitle, data) {
       <div class="status success" style="margin-bottom:0.5rem">&#10003; Already saved: ${esc(name)}</div>
       <button id="btn-archive-channel" class="action-btn action-btn--danger">Archive</button>
       <label class="popup-check-label">
-        <input type="checkbox" id="chk-star" disabled style="margin-right:0.3rem">
-        Star (&#9733;)
+        <input type="checkbox" id="chk-favorite" disabled style="margin-right:0.3rem">
+        Mark as favorite (&#9733;)
       </label>
-      <div id="star-error" class="status error" style="margin-top:0.3rem;display:none"></div>
+      <div id="fav-error" class="status error" style="margin-top:0.3rem;display:none"></div>
     `;
     onClick('btn-archive-channel', 'hide', 'Archiving…', `Archived: ${name}`);
     initToggle({
-      checkboxId: 'chk-star', errorBoxId: 'star-error',
-      statusPath: '/api/channel/star/status', statusKey: 'is_starred',
-      addPath: '/api/channel/star/add', removePath: '/api/channel/star/remove',
+      checkboxId: 'chk-favorite', errorBoxId: 'fav-error',
+      statusPath: '/api/channel/favorite/status', statusKey: 'is_favorite',
+      addPath: '/api/channel/favorite/add', removePath: '/api/channel/favorite/remove',
       addSuccessStatuses: ['added'],
-      errorLabel: '✗ Star update failed',
+      errorLabel: '✗ Favorite update failed',
       airchivistUrl, tabUrl: savedUrl,
     });
     return;

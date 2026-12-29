@@ -592,7 +592,7 @@ h1 { margin-top: 0; }
   padding: 2rem;
 }
 
-/* Icon buttons over a thumbnail, shown on hover: favorite and watched, or a channel's star, at
+/* Icon buttons over a thumbnail, shown on hover: favorite and, on videos, watched at
    the top left; the rest at the top right. Same colors in every theme, like the picture. */
 .thumb-btn {
   background: rgba(0, 0, 0, 0.75);
@@ -617,8 +617,8 @@ h1 { margin-top: 0; }
 @media (hover: none) { .thumb-btn { opacity: 1; } }
 .thumb-btn--danger:hover { color: #fff; background: rgba(229, 57, 53, 0.85); }
 
-.favorite-btn--active, .channel-star[aria-pressed="true"] { opacity: 1 !important; }
-.favorite-btn--active, .favorite-btn:hover, .channel-star[aria-pressed="true"], .channel-star:hover { color: #f5c518; }
+.favorite-btn--active { opacity: 1 !important; }
+.favorite-btn--active, .favorite-btn:hover { color: #f5c518; }
 .watched-btn--active, .watched-btn:hover { color: #4caf50; }
 
 /* Filter toggle (favorites checkbox in toolbar) */
@@ -713,9 +713,6 @@ h1 { margin-top: 0; }
 .channel-meta span::after { content: "·"; margin-left: 0.4rem; }
 .channel-meta span:last-of-type::after { content: ""; }
 .channel-desc { font-size: var(--font-size-sm); color: #999; line-height: 1.4; margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-/* The star is drawn here, so that aria-pressed alone decides how it looks. */
-.channel-star::before { content: "☆"; }
-.channel-star[aria-pressed="true"]::before { content: "★"; }
 /* A channel has no wide picture, so its round one sits on a blurred copy of itself. */
 .channel-thumb { display: flex; align-items: center; justify-content: center; }
 .channel-thumb .channel-thumb-backdrop { position: absolute; inset: 0; filter: blur(18px) brightness(0.6); transform: scale(1.3); }

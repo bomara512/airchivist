@@ -9,7 +9,7 @@ from webapp.db import (
     record_channel_opened,
     refresh_explore,
     restore_channel,
-    set_channel_starred,
+    set_channel_favorite,
     skip_explore,
 )
 
@@ -89,7 +89,7 @@ def test_an_opened_channel_stays_until_the_next_visit(db_conn, keep):
 
 
 @pytest.mark.parametrize("act, undo", [
-    (lambda c, i: set_channel_starred(c, i, True), lambda c, i: set_channel_starred(c, i, False)),
+    (lambda c, i: set_channel_favorite(c, i, True), lambda c, i: set_channel_favorite(c, i, False)),
     (archive_channel, restore_channel),
 ])
 class TestDealingWithOne:
@@ -129,9 +129,9 @@ def test_fewer_than_six(db_conn, keep):
     assert showing(db_conn) == names(4)
 
 
-def test_never_offers_unbookmarked_starred_or_archived(db_conn, keep):
+def test_never_offers_unbookmarked_favorite_or_archived(db_conn, keep):
     keep("UCunbookmarked", source_url=None)
-    keep("UCstarred", is_starred=1)
+    keep("UCfavorite", is_favorite=1)
     keep("UCarchived", is_hidden=1)
     keep("UCok")
     assert showing(db_conn, new_visit=True) == ["UCok"]

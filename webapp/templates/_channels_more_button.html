@@ -1,7 +1,7 @@
 {% if more_url %}
 <button class="load-more-btn"
         hx-get="{{ more_url }}"
-        hx-vals='js:{offset: document.querySelectorAll("#channel-grid .channel-card").length}'
+        hx-vals='js:{offset: document.querySelectorAll("#channel-grid {{ '.favorite-btn--active' if favorites_only else '.channel-card' }}").length}'
         hx-target="#channel-grid"
         hx-swap="beforeend">
   Load more

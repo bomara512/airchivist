@@ -7,14 +7,14 @@ const card = (id, place, { on = false, name = id } = {}) => `
   <div class="channel-card" data-channel-id="${id}" data-channel-url="${url(id)}" data-name="${name}" data-place="${place}">
     <a href="#" class="channel-name" data-visit><b>${id}</b></a>
     ${place === 'archived' ? '<button data-act="restore"></button><button data-act="delete"></button>'
-    : `<button data-act="star" aria-pressed="${on}" title="${on ? 'Unstar' : 'Star'}"></button><button data-act="archive"></button>`}
+    : `<button class="favorite-btn" data-act="favorite" aria-pressed="${on}"></button><button data-act="archive"></button>`}
     ${place === 'explore' ? '<span class="channel-opened" hidden>Opened</span>' : ''}
   </div>`;
-const shelf = cards => `<section class="shelf" id="explore-shelf"><div class="shelf-header"><h2>Explore</h2></div>
+const shelf = (cards, search) => `<section class="shelf${search ? ' collapsed' : ''}" id="explore-shelf"><div class="shelf-header"><h2>Explore</h2></div>
   <button class="carousel-arrow--prev"></button><div class="shelf-viewport"><div class="shelf-track">${cards}</div></div>
   <button class="carousel-arrow--next"></button></section>`;
 const page = ({ search = false, top = '', list = '' }) => `
-  <div id="channel-top"><h2 ${search ? 'data-search' : ''}></h2>${top && shelf(top)}</div>
+  <div id="channel-top"><h2></h2>${top && shelf(top, search)}</div>
   <div id="channel-container"><div id="channel-grid">${list}</div></div><div id="card-notice"></div>`;
 const listed = () => [...document.querySelectorAll('#channel-grid .channel-card')].map(c => c.dataset.channelId);
 const button = (id, act, place = 'list') => $(`[data-channel-id="${id}"][data-place="${place}"] [data-act="${act}"]`);
@@ -53,22 +53,18 @@ afterEach(() => {
 
 const TOP = ['/channels?part=top', 'GET'];
 
-test.each([
-  ['star', '/api/channel/star/add', '/api/channel/star/remove', 'Starred UCb'],
-  ['archive', '/api/channel/hide', '/api/channel/unhide', 'Archived UCb'],
-])('%s takes the card out of the list, and Undo puts it back in place', async (act, path, opposite, said) => {
+test('archiving takes the card out of the list, and Undo puts it back in place', async () => {
   show({ list: card('UCa', 'list') + card('UCb', 'list') + card('UCc', 'list') });
-  await click(button('UCb', act));
-  expect(calls).toEqual([[path, url('UCb')], TOP]);
+  await click(button('UCb', 'archive'));
+  expect(calls).toEqual([['/api/channel/hide', url('UCb')], TOP]);
   expect(listed()).toEqual(['UCa', 'UCc']);
   expect($('#fresh')).not.toBeNull();
-  expect(notice()).toBe(`${said}Undo`);
+  expect(notice()).toBe('Archived UCbUndo');
 
   calls = [];
   await undo();
-  expect(calls).toEqual([[opposite, url('UCb')], TOP]);
+  expect(calls).toEqual([['/api/channel/unhide', url('UCb')], TOP]);
   expect(listed()).toEqual(['UCa', 'UCb', 'UCc']);
-  expect(button('UCb', 'star').getAttribute('aria-pressed')).toBe('false');
   expect(button('UCb', 'archive').disabled).toBe(false);
   expect(notice()).toBe('');
 });
@@ -79,35 +75,59 @@ test('acting on an Explore card also takes it out of the list', async () => {
   expect(listed()).toEqual(['UCb']);
 });
 
-test('unstarring reloads everything, since the channel moves into the list', async () => {
-  show({ top: card('UCa', 'starred', { on: true }) });
-  await click(button('UCa', 'star', 'starred'));
-  expect(calls).toEqual([['/api/channel/star/remove', url('UCa')]]);
-  expect(htmx.ajax).toHaveBeenCalledWith('GET', '/', { target: '#channel-container' });
-  expect(notice()).toBe('Unstarred UCaUndo');
+test('a favorite stays where it is in the list, with nothing to undo', async () => {
+  show({ list: card('UCa', 'list') + card('UCb', 'list') });
+  const favorite = button('UCa', 'favorite');
+  await click(favorite);
+  expect(calls).toEqual([['/api/channel/favorite/add', url('UCa')], TOP]);
+  expect(favorite.classList.contains('favorite-btn--active')).toBe(true);
+  expect([favorite.getAttribute('aria-pressed'), favorite.title]).toEqual(['true', 'Remove from favorites']);
+  expect(listed()).toEqual(['UCa', 'UCb']);
+  expect(notice()).toBe('');
+});
+
+test('a favorite leaves Explore, which can be undone', async () => {
+  show({ top: card('UCa', 'explore'), list: card('UCa', 'list') });
+  await click(button('UCa', 'favorite', 'explore'));
+  expect(notice()).toBe('Added UCa to favoritesUndo');
+  expect(button('UCa', 'favorite').classList.contains('favorite-btn--active')).toBe(true);
+  calls = [];
+  await undo();
+  expect(calls).toEqual([['/api/channel/favorite/remove', url('UCa')], TOP]);
+  expect(button('UCa', 'favorite').classList.contains('favorite-btn--active')).toBe(false);
+  expect(notice()).toBe('');
+});
+
+test('two quick clicks on an Explore favorite leave nothing to undo', async () => {
+  show({ top: card('UCa', 'explore') });
+  const favorite = button('UCa', 'favorite', 'explore');
+  favorite.click();
+  favorite.click();
+  await tick();
+  expect(calls.filter(c => c[1] !== 'GET').map(c => c[0])).toEqual(['/api/channel/favorite/add', '/api/channel/favorite/remove']);
+  expect(notice()).toBe('');
+});
+
+test('Explore is collapsed while searching, and opens again after', async () => {
+  show({ search: true, top: card('UCa', 'explore') });
+  const collapsed = () => $('.shelf').classList.contains('collapsed');
+  expect(collapsed()).toBe(true);
+  // As htmx does it: the new shelf wears the old one's class until it settles.
+  $('#channel-top').innerHTML = `<h2></h2>${shelf(card('UCa', 'explore'), true)}`;
+  document.body.dispatchEvent(new Event('htmx:oobAfterSwap', { bubbles: true }));
+  $('.shelf').className = 'shelf';
+  document.body.dispatchEvent(new Event('htmx:afterSettle', { bubbles: true }));
+  expect(collapsed()).toBe(false);
+  await click($('.shelf-header h2'));
+  expect(collapsed()).toBe(true);
 });
 
 test('undo after the list was replaced reloads everything', async () => {
   show({ list: card('UCa', 'list') });
-  await click(button('UCa', 'star'));
+  await click(button('UCa', 'archive'));
   $('#channel-container').innerHTML = '<div id="channel-grid"></div>';
   await undo();
   expect(htmx.ajax).toHaveBeenCalledTimes(1);
-});
-
-test.each(['star', 'archive'])('undo of %s, after a search is cleared or made, redraws the list', async act => {
-  for (const [before, after] of [[true, false], [false, true]]) {
-    show({ search: before, list: card('UCa', 'list') });
-    await click(button('UCa', act));
-    const top = $('#channel-top'), container = $('#channel-container');
-    top.innerHTML = `<h2 ${after ? 'data-search' : ''}></h2>`;
-    container.innerHTML = `<div id="channel-grid">${after && act === 'star' ? card('UCa', 'list', { on: true }) : ''}</div>`;
-    htmx.ajax.mockClear();
-    await undo();
-    if (after && act === 'star') expect(button('UCa', 'star').getAttribute('aria-pressed')).toBe('false');
-    else expect(htmx.ajax).toHaveBeenCalledTimes(1);
-    app.stop();
-  }
 });
 
 test('undoing an archive redraws search results it is missing from', async () => {
@@ -125,17 +145,15 @@ test('messages still show after Back has replaced the page body', async () => {
   expect(notice()).toBe('Archived UCaUndo');
 });
 
-test('two quick clicks on the star end where the last one asked', async () => {
+test('two quick clicks on the favorite end where the last one asked', async () => {
   show({ list: card('UCa', 'list') });
-  const star = button('UCa', 'star');
-  star.click();
-  expect(star.getAttribute('aria-pressed')).toBe('true');
-  expect(star.title).toBe('Unstar');
-  star.click();
+  const favorite = button('UCa', 'favorite');
+  favorite.click();
+  expect(favorite.getAttribute('aria-pressed')).toBe('true');
+  favorite.click();
   await tick();
-  expect(calls.filter(c => c[1] !== 'GET').map(c => c[0])).toEqual(['/api/channel/star/add', '/api/channel/star/remove']);
-  expect(star.getAttribute('aria-pressed')).toBe('false');
-  expect(htmx.ajax).toHaveBeenCalledTimes(1);
+  expect(calls.filter(c => c[1] !== 'GET').map(c => c[0])).toEqual(['/api/channel/favorite/add', '/api/channel/favorite/remove']);
+  expect(favorite.getAttribute('aria-pressed')).toBe('false');
 });
 
 test('two quick clicks on Archive send one request', async () => {
@@ -156,17 +174,18 @@ test('two channels one after the other: Undo is for the last', async () => {
   expect(listed()).toEqual(['UCb']);
 });
 
-test.each(['star', 'archive'])('a failed %s changes nothing and says so', async act => {
+test.each(['favorite', 'archive'])('a failed %s changes nothing and says so', async act => {
   show({ list: card('UCa', 'list') });
   fails = /api/;
   await click(button('UCa', act));
   expect(listed()).toEqual(['UCa']);
-  expect(button('UCa', 'star').getAttribute('aria-pressed')).toBe('false');
+  expect(button('UCa', 'favorite').getAttribute('aria-pressed')).toBe('false');
   expect(button('UCa', 'archive').disabled).toBe(false);
   expect(notice()).toBe('No room');
   fails = null;
+  calls = [];
   await click(button('UCa', act));
-  expect(listed()).toEqual([]);
+  expect(calls).toHaveLength(2);
 });
 
 test('a failed Undo can be tried again', async () => {
@@ -178,16 +197,6 @@ test('a failed Undo can be tried again', async () => {
   fails = null;
   await undo();
   expect(listed()).toEqual(['UCa']);
-});
-
-test('in search results a star only changes the button', async () => {
-  show({ search: true, list: card('UCa', 'list') });
-  await click(button('UCa', 'star'));
-  expect(listed()).toEqual(['UCa']);
-  expect(button('UCa', 'star').getAttribute('aria-pressed')).toBe('true');
-  expect(calls).toHaveLength(1);
-  await undo();
-  expect(button('UCa', 'star').getAttribute('aria-pressed')).toBe('false');
 });
 
 test.each(['click', 'auxclick'])('opening an Explore card with a %s marks it', async type => {

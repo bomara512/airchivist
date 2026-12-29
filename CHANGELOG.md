@@ -6,6 +6,17 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate �
 
 ## 2026-12-28
 
+### change: favorite channels work like favorite videos
+
+Starred channels are now favorites, with the same ★ button as videos. The Starred section is gone:
+"All channels" lists everything not archived, and a Favorites checkbox narrows it to favorites.
+
+- Explore is collapsed while searching or filtering, as Rediscover is, instead of disappearing.
+- Channels already starred stay favorites; the library is updated when the web app next starts.
+- Pro: one word and one way of working for both.
+- Con: favorites no longer sit at the top of the page; seeing them takes a click.
+- Con: the web app and the extension must be updated together, or ★ in the popup fails.
+
 ### feat: channels you choose to keep, with stars, archiving and Explore
 
 The Channels page listed every channel you had saved a video from, more than half of them never

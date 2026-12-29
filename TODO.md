@@ -37,10 +37,10 @@
 - ~~Tag distillation — consolidate many similar tags into a single canonical concept for cleaner search and grouping~~
 - ~~Decide the fate of tag keywords — resolved 2026-09-25 by removing it: the table was structurally unfillable (0 rows in both real databases, its only writer callerless since its UI was deleted), so the three accessors, the dead search join, `delete_tag`'s no-op cleanup and the table itself are gone, with a guarded one-time `DROP TABLE` for existing databases~~
 - ~~Show ungrouped canonical tags on the /tags page — canonical tags not assigned to any tag group are currently invisible unless you use Auto-assign~~ (done 2026-12-24: they are listed under Ungrouped)
-- ~~Creator pages support: bookmark, browse, star, archive and explore YouTube channels~~ (done 2026-12-28)
+- ~~Creator pages support: bookmark, browse, favorite, archive and explore YouTube channels~~ (done 2026-12-28)
 - [ ] Refresh channel details from YouTube (name, subscribers, description, picture) — the regular refresh covers videos only, so a channel keeps the details it had when it was added
-- [ ] Replace the Channels page's Starred section with a favorites filter, like the one for videos — design to be discussed with the user
-- [ ] Tags on channels — left out on purpose on 2026-12-28; starring, Explore and archiving may be enough
+- ~~Favorite channels work like favorite videos, with a filter instead of a Starred section~~ (done 2026-12-28)
+- [ ] Tags on channels — left out on purpose on 2026-12-28; favorites, Explore and archiving may be enough
 
 ## Metadata / Quality of life
 

@@ -221,12 +221,12 @@ The DDL is in `webapp/db/schema.py`. Columns beyond the fetched details:
 | `source_url` | The address it was bookmarked under; set means bookmarked |
 | `handle` | Its `@handle`, normalized (see `plan-crawler.md`) |
 | `date_added` | When the user found it (`YYYY-MM-DD`): the bookmark's own date on import, else the day it was added |
-| `is_starred` | One the user knows well: listed first, never in Explore |
+| `is_favorite` | As for videos. Never in Explore. Called `is_starred` for a day; renamed at startup |
 | `is_hidden`, `date_hidden` | Archived, as for videos |
 | `date_last_opened` | Last opened from Airchivist |
 | `explore_since`, `date_last_explored` | When it joined the current six, and when it last left them |
 
-Archiving or deleting a channel never changes a video, and archiving keeps the star. A channel can
+Archiving or deleting a channel never changes a video, and archiving keeps it a favorite. A channel can
 be deleted only once archived. An import leaves an archived channel archived, but adds a deleted one
 again if it is still in the bookmarks: remembering deletions was left out because archiving does that.
 
@@ -241,30 +241,32 @@ again if it is still in the bookmarks: remembering deletions was left out becaus
 - `update_channel_from_video` — keeps a bookmarked channel's name and handle current when a video of it is saved, as the crawler does on import.
 - `get_bookmarked_channel(conn, url: str) -> dict | None` — the channel `url` names, if the user bookmarked it: `source_url IS NOT NULL`, and the canonical form of `url` equals `channel_url` or `source_url`, or, for an `@handle` address, the handle equals `channels.handle`, both in `normalize_handle`'s form (percent-decoded and case-folded in Python; SQLite's `NOCASE` only folds ASCII) (`bookmarked_channel_match` in `crawler/models.py`, shared with the crawler's ingest skip so the two layers agree). A channel that is in the library only because one of its videos was saved has a `channel_url` but no `source_url`, so it does not count. Renamed from `get_channel_by_source_url` on 2026-12-10, when the `source_url IS NOT NULL` condition was added: before that, any channel matched by its `channel/UC…` URL, so the extension lit up never-bookmarked channels and `/api/channel/add` refused to bookmark them ("exists").
 
-- `set_channel_starred`, `archive_channel`, `restore_channel`, `delete_channel` (False unless archived), `record_channel_opened` — one column change each.
+- `set_channel_favorite`, `archive_channel`, `restore_channel`, `delete_channel` (False unless archived), `record_channel_opened` — one column change each.
 
 ### The Channels page
 
-`GET /channels` shows, top to bottom: Explore, Starred, and everything else (which includes the
-channels showing in Explore). Searching or ticking "Has saved videos" shows one list of results instead.
+`GET /channels` shows Explore, then every channel that isn't archived, favorites and the ones showing in
+Explore included. Search, "Has saved videos" and "Favorites" narrow the list; while any is on, Explore is
+collapsed, as Rediscover is, and a click on its name opens it.
 
-- `get_channels_page(conn, *, sort_by, sort_dir, search=None, has_videos=False, starred=None, archived=False, offset=0, page_size=100)`
+- `get_channels_page(conn, *, sort_by, sort_dir, search=None, has_videos=False, favorites_only=False, archived=False, offset=0, page_size=100)`
   and `count_channels` share `_channel_filters`. `video_count` counts what the library would list
   (not archived, fetched `ok`), so the number matches the list its link opens. The link filters by
   `videos_channel_name`, a name found on the saved videos. The library's channel filter matches videos
   with that name plus all others from the same channel, because a renamed channel has both names on its
   videos until a refresh reaches them. Two channels sharing one name still share that list.
 - **Load more pages by offset**, the number of cards already in the list, not by page number.
-  Starring or archiving takes cards out, and page 2 would then skip as many channels.
+  Archiving takes cards out, and page 2 would then skip as many channels. With the Favorites filter on, it
+  counts the cards that still are favorites, since one unfavorited keeps its card until the list reloads.
 - A name or picture links to `GET /channels/<id>/visit`, which records the date and redirects to YouTube.
 - Every section uses one card, `_channel_card.html`, laid out like a video card: the picture with
-  `.thumb-btn` icons over it (★ star, ⊘ archive). The Archived page has Restore and Delete buttons instead,
+  `.thumb-btn` icons over it (★ favorite, the same `.favorite-btn` as a video's, and ⊘ archive). The Archived page has Restore and Delete buttons instead,
   as archived videos do. Channels have no wide picture, so the round one sits on a blurred copy of itself.
   Stored picture addresses ask for the original size, often several hundred KB; `card_picture` asks for 300 px.
-- `webapp/static/channels.js` runs the buttons. It sends requests one at a time. After a star or an
-  archive it takes the card out of the list, leaving a placeholder for Undo, and reloads only
-  `#channel-top` (`?part=top`), so the list keeps its loaded pages and scroll position. Unstarring
-  reloads everything, since the channel has to be sorted back in.
+- `webapp/static/channels.js` runs the buttons. It sends requests one at a time, then reloads only
+  `#channel-top` (`?part=top`), so the list keeps its loaded pages and scroll position. A favorite's card
+  stays put, with no message, as a video's does. An archived card is taken out, leaving a placeholder for
+  Undo. Favoriting on the Explore shelf also offers Undo, because that card leaves.
 - `GET /channels/archived` lists archived channels, with Restore and Delete permanently. The
   confirmation is the shared dialog in `base.html`, opened with `window.confirmDelete({title, text, onConfirm})`.
 
@@ -278,13 +280,13 @@ could otherwise show a bare fragment from the browser's cache.
   sends the channel to the back of the queue; there is no Undo, since nothing is lost.
 - `reloadTop` replaces the shelf, and restarts it collapsed or open, and scrolled, as it was.
 - Channel pictures carry `referrerpolicy="no-referrer"`: Google answers 429 when asked by a localhost page.
-- Starring or archiving one brings the next; an opened one stays, marked, until the next full page
+- Favoriting or archiving one brings the next; an opened one stays, marked, until the next full page
   load (an htmx request is not a visit). Refresh replaces all six.
 - Next comes the channel gone longest without being shown or opened, never-seen ones first, and among
   equals those without saved videos, then at random. So all get a turn before any repeats.
 - It writes only when something changes, in a `BEGIN IMMEDIATE` transaction: two pages loading at once
   otherwise failed with "database is locked".
-- Star and archive leave `explore_since` set. That is what makes Undo bring the channel back to the same
+- Favoriting and archiving leave `explore_since` set. That is what makes Undo bring the channel back to the same
   place, and drop the one that replaced it, which still counts as never shown.
 - A new set each week, as Rediscover does, was rejected: most sets would go unseen between visits.
 
@@ -293,7 +295,7 @@ could otherwise show a bare fragment from the browser's cache.
 - `GET /api/channel/status?url=<channelUrl>` — validates `url` against `YT_CHANNEL_RE` (400 `{"status": "error", "error": "Not a YouTube channel URL"}` if it doesn't match), then looks up via `get_bookmarked_channel`. Returns `exists`, or `hidden` for an archived channel, with `channel_name` and `channel_url`; else `{"status": "not_found"}`. `channel_url` is there because the page may be at an address the routes below wouldn't recognize.
 - `POST /api/channel/add` with body `{"url": ...}` — same URL validation and existence check as `/status`; if the channel is new, calls `crawler.metadata_fetcher.fetch_channel_metadata(url, delay=0)` and, on success, `upsert_channel(g.db, meta, source_url=canonical_channel_url(url))` (the bookmark URL without `/videos`-style suffixes or query strings; `meta.handle` is stored too), returning `{"status": "added", "channel_name": ...}`. If the fetched `channel_id` was already bookmarked (the existence check missed it because this page's address is a form it was not bookmarked under), it still upserts, refreshing the channel's details and handle while keeping its original `source_url`, and returns `{"status": "exists", ...}` instead. A fetch failure returns `{"status": "error", "error": ...}` with HTTP 200 (not 500), since the failure is expected/user-facing (e.g. private or deleted channel), not a server error.
 - An archived channel is never re-added: `add` answers `hidden` and leaves it archived.
-- `POST /api/channel/star/add`, `star/remove`, `star/status`, `hide`, `unhide`, `delete`, body `{"url": ...}`: used by both the extension and the Channels page. They use `@channel_api_route`, the twin of `@video_api_route`, which passes the bookmarked channel to the view. `delete` answers 409 unless the channel is archived.
+- `POST /api/channel/favorite/add`, `favorite/remove`, `favorite/status`, `hide`, `unhide`, `delete`, body `{"url": ...}`: used by both the extension and the Channels page. They use `@channel_api_route`, the twin of `@video_api_route`, which passes the bookmarked channel to the view. `delete` answers 409 unless the channel is archived.
 - All go through `webapp/api.py` and are open to the extension.
 
 ### Extension Popup: Video / Channel / Neither Branch
@@ -301,7 +303,7 @@ could otherwise show a bare fragment from the browser's cache.
 `extension/popup/popup.js`'s `run()` now branches three ways on the active tab's URL:
 
 1. **Video** (`YT_ID_RE` matches, e.g. `/watch?v=...`) — existing behavior via `checkStatus` + `renderState` (add/archive/restore/delete), unchanged.
-2. **Channel** (`YT_CHANNEL_RE` matches — `/channel/UC…`, `/c/<name>`, `/user/<name>`, `/@<handle>`, or a bare legacy name like `/OldStyleName`, and it's not a video URL) — `channelUrlFrom(match)` normalizes the match to `https://www.youtube.com/<path>`, then the popup calls `/api/channel/status` and renders via `renderChannelState`: "Already saved: `<name>`" with a Star checkbox and an Archive button if `exists`, Restore and Delete permanently if `hidden`, an "Add channel to Airchivist" button if `not_found` (wired to `doAddChannel`, which calls `/api/channel/add` first and bookmarks the tab in the Airchivist Firefox folder only when the answer is `added`: `exists` means the channel is already bookmarked in Airchivist under another address, so no second browser bookmark is made and the popup shows "Already saved: <name>", the status check's wording; an error or an unreachable server creates nothing. A browser-bookmark failure after `added` reads as partial. Before 2026-12-23 both ran in parallel via `Promise.allSettled`, which left a second or stray Firefox bookmark in those cases), or an error message otherwise.
+2. **Channel** (`YT_CHANNEL_RE` matches — `/channel/UC…`, `/c/<name>`, `/user/<name>`, `/@<handle>`, or a bare legacy name like `/OldStyleName`, and it's not a video URL) — `channelUrlFrom(match)` normalizes the match to `https://www.youtube.com/<path>`, then the popup calls `/api/channel/status` and renders via `renderChannelState`: "Already saved: `<name>`" with a Favorite checkbox and an Archive button if `exists`, Restore and Delete permanently if `hidden`, an "Add channel to Airchivist" button if `not_found` (wired to `doAddChannel`, which calls `/api/channel/add` first and bookmarks the tab in the Airchivist Firefox folder only when the answer is `added`: `exists` means the channel is already bookmarked in Airchivist under another address, so no second browser bookmark is made and the popup shows "Already saved: <name>", the status check's wording; an error or an unreachable server creates nothing. A browser-bookmark failure after `added` reads as partial. Before 2026-12-23 both ran in parallel via `Promise.allSettled`, which left a second or stray Firefox bookmark in those cases), or an error message otherwise.
 3. **Neither** — "Not a YouTube video or channel." (previously "Not a YouTube video.").
 
 **Known limitation — the pre-check matches addresses, not channel IDs**: a bookmarked channel is found by its `channel/UC…` URL, by the URL it was bookmarked under, and by its `@handle` once the handle is stored (new bookmarks store it; `airchivist-crawler backfill-handles` fills in older ones). It is not found by another legacy form (`/c/name`, `/user/name`, a bare name) it was not bookmarked under, or by an `@handle` that is not stored yet or has changed since the last refresh. An old `@` bookmark address also stops matching once a different handle is stored, because the old handle may now belong to another channel. Then the pre-check reports `not_found` for a bookmarked channel. Choosing "Add channel" then changes nothing: the fetch resolves the same `channel_id`, `/api/channel/add` answers "exists", the original `source_url` is kept, no second Firefox bookmark is made, and the popup says "Already saved" (fixed 2026-12-23). But this page's address is still not stored, because only one bookmark address is kept per channel, so the next visit again shows no highlight and offers "Add channel". Storing several addresses per channel is an open TODO item. Separately, the existence check and the upsert in `/api/channel/add` are not one transaction: two adds of the same channel under two different addresses at the same moment could both answer "added". Not handled, since the popup replaces the button with a spinner and a person cannot realistically trigger it.

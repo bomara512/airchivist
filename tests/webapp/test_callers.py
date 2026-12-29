@@ -65,8 +65,8 @@ OPEN = {  # route -> who besides our own pages may use it
     "/api/watch-later/status": {EXTENSION}, "/api/favorite/add": {EXTENSION},
     "/api/favorite/remove": {EXTENSION}, "/api/favorite/status": {EXTENSION},
     "/videos/<video_id>/unhide": {EXTENSION}, "/videos/<video_id>/delete": {EXTENSION},
-    "/api/channel/star/add": {EXTENSION}, "/api/channel/star/remove": {EXTENSION},
-    "/api/channel/star/status": {EXTENSION}, "/api/channel/hide": {EXTENSION},
+    "/api/channel/favorite/add": {EXTENSION}, "/api/channel/favorite/remove": {EXTENSION},
+    "/api/channel/favorite/status": {EXTENSION}, "/api/channel/hide": {EXTENSION},
     "/api/channel/unhide": {EXTENSION}, "/api/channel/delete": {EXTENSION},
 }
 ORIGINS = {

@@ -8,9 +8,9 @@ A personal archive of YouTube videos and channels, organized with tags chosen by
 A YouTube channel the user chose to keep by bookmarking it. Saving one of its videos does not make it one.
 _Avoid_: Tracked channel, creator
 
-**Starred**:
-A Channel the user knows well and wants at the top.
-_Avoid_: Favorite (that is for videos)
+**Favorite**:
+A Channel, or a video, the user has marked with ★ to find again easily. A favorite Channel is never in Explore.
+_Avoid_: Starred
 
 **Explore**:
 The six Channels Airchivist currently puts forward for another look.

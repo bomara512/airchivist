@@ -1162,7 +1162,7 @@ class TestChannelsPage:
     def _seed(self, client):
         _channels(client, {"channel_id": "UCalpha", "subscriber_count": 1000},
                   {"channel_id": "UCbravo", "subscriber_count": 5000}, {"channel_id": "UCcharlie"},
-                  {"channel_id": "UCstarred", "is_starred": 1}, {"channel_id": "UCarchived", "is_hidden": 1},
+                  {"channel_id": "UCfavorite", "is_favorite": 1}, {"channel_id": "UCarchived", "is_hidden": 1},
                   {"channel_id": "UCunbookmarked", "source_url": None}, videos=[("chrt000001", "UCalpha")])
 
     def test_shows_each_section(self, client):
@@ -1170,37 +1170,51 @@ class TestChannelsPage:
         resp = client.get("/channels")
         cards = _cards(resp)
         assert sorted(cards.pop("explore")) == ["UCalpha", "UCbravo", "UCcharlie"]
-        assert cards == {"starred": ["UCstarred"], "list": ["UCalpha", "UCbravo", "UCcharlie"]}
+        assert cards == {"list": ["UCalpha", "UCbravo", "UCcharlie", "UCfavorite"]}
         assert "Channels (4)" in resp.text
-        assert "Everything else" in resp.text
+        assert "All channels" in resp.text and 'class="shelf"' in resp.text
+        assert resp.text.count('favorite-btn favorite-btn--active"') == resp.text.count('aria-pressed="true"') == 1
 
     def test_no_empty_sections(self, client):
         text = client.get("/channels").text
         assert "Channels (0)" in text and "No channels found" in text
-        assert not any(heading in text for heading in ("Explore", "Starred", "Everything else"))
+        assert not any(heading in text for heading in ("Explore", "All channels", "Matching channels"))
 
     @pytest.mark.parametrize("query, found", [
-        ("has_videos=1", ["UCalpha"]), ("search=a", ["UCalpha", "UCbravo", "UCcharlie", "UCstarred"]),
-        ("search=starred", ["UCstarred"]),
+        ("has_videos=1", ["UCalpha"]), ("search=a", ["UCalpha", "UCbravo", "UCcharlie", "UCfavorite"]),
+        ("search=favorite", ["UCfavorite"]), ("favorites=1", ["UCfavorite"]),
     ])
-    def test_a_search_is_one_list_of_results(self, client, query, found):
+    def test_a_search_or_filter_narrows_the_list_but_not_explore(self, client, query, found):
         self._seed(client)
         for headers in ({}, HTMX):
             resp = client.get(f"/channels?{query}", headers=headers)
-            assert _cards(resp) == {"list": found}
+            cards = _cards(resp)
+            assert (cards["list"], len(cards["explore"])) == (found, 3)
             assert f"Channels ({len(found)})" in resp.text
+            assert 'class="shelf collapsed"' in resp.text and "Matching channels" in resp.text
+
+    def test_loading_more_favorites(self, client, monkeypatch):
+        """One no longer a favorite keeps its card, but isn't in the list being continued."""
+        monkeypatch.setattr("webapp.routes.PAGE_SIZE", 2)
+        _channels(client, *({"channel_id": f"UC{i}", "is_favorite": 1} for i in range(4)))
+        first = client.get("/channels?sort=channel_name&favorites=1")
+        assert "favorites=1&amp;append=1" in first.text
+        assert '"#channel-grid .favorite-btn--active"' in first.text
+        client.post("/api/channel/favorite/remove", json={"url": "https://www.youtube.com/channel/UC0"})
+        more = client.get("/channels?sort=channel_name&favorites=1&append=1&offset=1", headers=HTMX)
+        assert _cards(more)["list"] == ["UC2", "UC3"]
 
     def test_invalid_sort_returns_400(self, client):
         assert client.get("/channels?sort=bogus").status_code == 400
         assert client.get("/channels?sort=date_hidden").status_code == 400
 
-    def test_loading_more_never_repeats_a_starred_channel(self, client, monkeypatch):
+    def test_loading_more_continues_the_list(self, client, monkeypatch):
         monkeypatch.setattr("webapp.routes.PAGE_SIZE", 2)
         self._seed(client)
         first = client.get("/channels?sort=channel_name")
         assert "/channels?sort=channel_name&amp;append=1" in first.text
         more = client.get("/channels?sort=channel_name&append=1&offset=2", headers=HTMX)
-        assert _cards(first)["list"] + _cards(more)["list"] == ["UCalpha", "UCbravo", "UCcharlie"]
+        assert _cards(first)["list"] + _cards(more)["list"] == ["UCalpha", "UCbravo", "UCcharlie", "UCfavorite"]
         assert "load-more-btn" in first.text and "load-more-btn" not in more.text
         assert set(_cards(more)) == {"list"} and "<!doctype html>" not in more.text.lower()
 
@@ -1210,9 +1224,9 @@ class TestChannelsPage:
         client.get("/channels?sort=channel_name")
         client.post("/api/channel/hide", json={"url": "https://www.youtube.com/channel/UCalpha"})
         more = client.get("/channels?sort=channel_name&append=1&offset=1", headers=HTMX)
-        assert _cards(more)["list"] == ["UCcharlie"]
+        assert _cards(more)["list"] == ["UCcharlie", "UCfavorite"]
 
-    @pytest.mark.parametrize("offset, found", [("-5", 3), ("nope", 3), ("99999999999999999999", 0)])
+    @pytest.mark.parametrize("offset, found", [("-5", 4), ("nope", 4), ("99999999999999999999", 0)])
     def test_an_odd_offset_does_no_harm(self, client, offset, found):
         self._seed(client)
         resp = client.get(f"/channels?append=1&offset={offset}", headers=HTMX)
@@ -1226,7 +1240,7 @@ class TestChannelsPage:
 
     def test_the_top_can_be_loaded_alone(self, client):
         self._seed(client)
-        assert set(_cards(client.get("/channels?part=top", headers=HTMX))) == {"explore", "starred"}
+        assert set(_cards(client.get("/channels?part=top", headers=HTMX))) == {"explore"}
 
     def test_pictures_are_asked_for_without_naming_this_page(self, client):
         """Google answers 429 when the request says it came from localhost."""
@@ -1273,7 +1287,7 @@ class TestChannelsPage:
         resp = client.get("/channels/archived")
         assert _cards(resp) == {"archived": ["UCnew", "UCold"]}
         assert 'data-act="restore"' in resp.text and 'data-act="delete"' in resp.text
-        assert 'data-act="star"' not in resp.text
+        assert 'data-act="favorite"' not in resp.text
         assert "/channels/archived" in client.get("/channels").text
 
     def test_archived_page_has_pages(self, client, monkeypatch):
@@ -1304,18 +1318,18 @@ class TestChannelVisit:
 class TestChannelActions:
     URL = "https://www.youtube.com/@UCa"
     NAMED = {"channel_name": "UCa", "channel_url": "https://www.youtube.com/channel/UCa"}
-    ACTIONS = ("star/add", "star/remove", "star/status", "hide", "unhide", "delete")
+    ACTIONS = ("favorite/add", "favorite/remove", "favorite/status", "hide", "unhide", "delete")
 
     def _post(self, client, action, url=URL):
         return client.post(f"/api/channel/{action}", json={"url": url})
 
-    def test_star(self, client):
+    def test_favorite(self, client):
         _channels(client, {"channel_id": "UCa"})
-        assert self._post(client, "star/status").json == {"is_starred": False}
-        assert self._post(client, "star/add").json == {"status": "added"}
-        assert self._post(client, "star/status").json == {"is_starred": True}
-        assert self._post(client, "star/remove").json == {"status": "removed"}
-        assert _query_one(client, "SELECT is_starred FROM channels") == 0
+        assert self._post(client, "favorite/status").json == {"is_favorite": False}
+        assert self._post(client, "favorite/add").json == {"status": "added"}
+        assert self._post(client, "favorite/status").json == {"is_favorite": True}
+        assert self._post(client, "favorite/remove").json == {"status": "removed"}
+        assert _query_one(client, "SELECT is_favorite FROM channels") == 0
 
     def test_archive_restore_delete(self, client):
         _channels(client, {"channel_id": "UCa"}, videos=[("chrt000001", "UCa")])

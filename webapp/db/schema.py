@@ -116,20 +116,21 @@ def init_webapp_tables(db_path: str) -> None:
     except sqlite3.OperationalError:
         pass  # already dropped, or a fresh DB that never had it
 
-    # One-time rename for pre-existing databases: is_favourite -> is_favorite
-    # (US spelling). Runs before the ADD COLUMN loop below so a freshly-renamed
-    # column is correctly seen as "already exists" by that loop's is_favorite
-    # entry. Checked rather than tried: SQLite also refuses the rename while a tag
-    # view names a column this database doesn't have yet, and swallowing that error
-    # would lose every favorite. ensure_tag_model recreates the views below.
-    columns = {r[1] for r in conn.execute("PRAGMA table_info(videos)")}
-    if "is_favourite" in columns:
+    # One-time renames for pre-existing databases. These run before the ADD COLUMN loop
+    # below, so that it sees a freshly renamed column as already there. Checked rather than
+    # tried: SQLite also refuses a rename while a tag view names a column this database
+    # doesn't have yet, and swallowing that error would lose every favorite. ensure_tag_model
+    # recreates the views below.
+    for table, old, new in [("videos", "is_favourite", "is_favorite"), ("channels", "is_starred", "is_favorite")]:
+        columns = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if old not in columns:
+            continue
         drop_tag_views(conn)
-        if "is_favorite" in columns:
-            conn.execute("UPDATE videos SET is_favorite = 1 WHERE is_favourite = 1")
-            conn.execute("ALTER TABLE videos DROP COLUMN is_favourite")
+        if new in columns:
+            conn.execute(f"UPDATE {table} SET {new} = 1 WHERE {old} = 1")
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN {old}")
         else:
-            conn.execute("ALTER TABLE videos RENAME COLUMN is_favourite TO is_favorite")
+            conn.execute(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
         conn.commit()
 
     for col, ddl in [
@@ -140,7 +141,7 @@ def init_webapp_tables(db_path: str) -> None:
         ("is_favorite",   "ALTER TABLE videos  ADD COLUMN is_favorite   BOOLEAN NOT NULL DEFAULT 0"),
         ("source_url",    "ALTER TABLE channels ADD COLUMN source_url   TEXT"),
         ("handle",        "ALTER TABLE channels ADD COLUMN handle       TEXT"),
-        ("is_starred",    "ALTER TABLE channels ADD COLUMN is_starred   BOOLEAN NOT NULL DEFAULT 0"),
+        ("is_favorite",   "ALTER TABLE channels ADD COLUMN is_favorite  BOOLEAN NOT NULL DEFAULT 0"),
         ("is_hidden",     "ALTER TABLE channels ADD COLUMN is_hidden    BOOLEAN NOT NULL DEFAULT 0"),
         ("date_hidden",   "ALTER TABLE channels ADD COLUMN date_hidden  TEXT"),
         ("date_last_opened",   "ALTER TABLE channels ADD COLUMN date_last_opened   TEXT"),

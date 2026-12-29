@@ -26,7 +26,7 @@ from webapp.db import (
     hide_video,
     init_webapp_tables,
     link_youtube_tag,
-    set_channel_starred,
+    set_channel_favorite,
     set_favorite,
     set_watched,
     upsert_channel,
@@ -61,7 +61,7 @@ CHANNELS_TO_EXPLORE: dict[str, tuple[str, str, str]] = {
     "Blender": ("UCSMOQeBJ2RAnuFungnQOxLg", "https://www.youtube.com/@BlenderOfficial", "https://yt3.googleusercontent.com/ytc/AIdro_nqhez5E1j4YzrCvzTAAB6z_KDFFZznqWv0x-vfY2gsXdY=s0"),
     "The Planetary Society": ("UCi0TZmFfgS4oQPcRQ6-KRXg", "https://www.youtube.com/@PlanetarySociety", "https://yt3.googleusercontent.com/411FRplLk4EXmxyJL8gSl44U205sVBoSP7m-uZwiZUIT-0skIRdJY1a6WjQjE-EUrmEaXw2Ubw=s0"),
 }
-STARRED_CHANNELS = ["Bon Appétit", "NASA"]
+FAVORITE_CHANNELS = ["Bon Appétit", "NASA"]
 ARCHIVED_CHANNELS = ["TV Norge"]
 
 # 44 real videos. Real, verified via `yt-dlp` on 2026-08-19 — see
@@ -254,8 +254,8 @@ def seed_tags(conn: sqlite3.Connection) -> None:
 
 
 def seed_engagement(conn: sqlite3.Connection) -> None:
-    for name in STARRED_CHANNELS:
-        set_channel_starred(conn, CHANNELS[name][0], True)
+    for name in FAVORITE_CHANNELS:
+        set_channel_favorite(conn, CHANNELS[name][0], True)
     for name in ARCHIVED_CHANNELS:
         archive_channel(conn, CHANNELS[name][0])
 

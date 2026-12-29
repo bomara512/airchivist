@@ -42,7 +42,7 @@ class TestSeedContent:
         seed_content(conn, VIDEOS)
         seed_engagement(conn)
         assert count_channels(conn) == 13
-        assert count_channels(conn, starred=True) == 2
+        assert count_channels(conn, favorites_only=True) == 2
         assert count_channels(conn, archived=True) == 1
         explore = get_explore(conn, new_visit=True)
         assert len(explore) == 6 and [c["video_count"] for c in explore[:6]].count(0) == 2
