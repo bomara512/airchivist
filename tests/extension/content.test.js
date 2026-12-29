@@ -1,12 +1,14 @@
+/**
+ * @jest-environment-options {"url": "https://www.youtube.com/"}
+ */
 const { flushPromises } = require('./setup');
 
 let content;
 
-// jsdom gives every test the same document; `location` is not writable, so each
-// test declares the page it is on through this helper instead.
+// Every test shares one page, so each says which address it is on. This is how YouTube
+// itself moves between pages, and works only within the address given at the top.
 function setLocation(href) {
-  delete global.window.location;
-  global.window.location = new URL(href);
+  history.replaceState(null, '', href);
 }
 
 beforeEach(() => {

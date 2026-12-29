@@ -75,7 +75,8 @@ Items identified in the 2026-06-07 architectural review. Completed items are str
 - ~~Add JS test framework (Jest) for the browser extension — done 2026-09-25: `background.js` and `content.js` made requireable with the same `typeof module` guard `popup.js` used, then covered; `popup.js`'s remaining seven public functions covered too. 26 → 123 tests, ~97% of lines in `extension/`. The only uncovered lines are the three extension-runtime branches `require` cannot reach.~~
 - ~~Decide `--api-key`'s fate~~ — removed 2026-12-28, with the two unused packages it was for; everything goes through `yt-dlp`
 - ~~Run the tests on GitHub at each push~~ — `.github/workflows/tests.yml`, 2026-12-28
-- [ ] Update Jest 29 → 30 — `npm audit` reports 9 vulnerabilities, all in the test tools
+- ~~Update Jest 29 → 30~~ — 2026-12-29
+- [ ] Update Jest again when it stops using old `glob` and `minimatch` — `npm audit` still reports them, as moderate. They only ever read this project's own test files
 - [ ] Test `tools/tag_categorizer.py` (about a quarter covered: `stats`, `noise`, `suggest` and `review` are not), or retire it now that the tag page does most of the same work
 - ~~Ask twice before the popup deletes a video for good, as it does for a channel~~
 - [ ] Compare tag names in Python, not with SQLite's `LOWER()`, in the tag queries (see the case-folding rule in `CLAUDE.md`). Nothing in the library is affected today

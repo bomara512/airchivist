@@ -4,6 +4,17 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-29
+
+### chore: the JavaScript tests run on Jest 30 and a current jsdom
+
+- Pro: the critical and high `npm audit` warnings are gone.
+- Con: `npm audit` now counts 18 moderate warnings, more than the 9 of all kinds before. Jest 30 uses old versions of
+  two packages, and everything that depends on them is counted. They read only this project's own files, and nothing shipped uses them.
+- Con: the JavaScript tests now need Node 22.22+, 24.15+ or 26+.
+
+---
+
 ## 2026-12-28
 
 ### chore: GitHub runs the tests on every push

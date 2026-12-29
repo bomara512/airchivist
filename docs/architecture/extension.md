@@ -171,9 +171,10 @@ cannot reach by design.
   and fail in suite.
 - `tests/extension/setup.js` holds the helpers tests import by hand:
   `makeBrowserStub`, `jsonResponse`, `mockFetchRouter`, `flushPromises`.
-- jsdom's `location` is not writable, so `content.test.js` replaces
-  `window.location` with a `new URL(...)` per test rather than trying to assign to
-  it.
+- `content.test.js` starts on youtube.com (the `@jest-environment-options` line at its top) and changes page with
+  `history.replaceState`, as YouTube does. jsdom's `location` can't be replaced.
+- `tests/jsdom-environment.js` lets us choose the jsdom version. The ready-made `jest-environment-jsdom` is tied
+  to an old one with a known vulnerability.
 
 Not covered: there is no linter for extension JS (ruff and mypy cover only Python).
 

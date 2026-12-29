@@ -42,7 +42,7 @@ Expect the commit history and docs to reflect this ongoing learning process.
 - A Firefox bookmarks export (JSON or HTML) containing YouTube links — export via
   Firefox's Bookmarks Manager (`Ctrl+Shift+O` / `Cmd+Shift+O`) → *Import and Backup* →
   *Backup...* (JSON) or *Export Bookmarks to HTML...*
-- (Optional) Node.js, only needed for the browser extension's test suite
+- (Optional) Node.js 22.22+, 24.15+ or 26+, only needed for the JavaScript tests
 
 ## Setup
 
