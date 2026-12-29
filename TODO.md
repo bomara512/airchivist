@@ -77,7 +77,7 @@ Items identified in the 2026-06-07 architectural review. Completed items are str
 - [ ] Run the tests on GitHub at each push — nothing runs them there today
 - [ ] Update Jest 29 → 30 — `npm audit` reports 9 vulnerabilities, all in the test tools
 - [ ] Test `tools/tag_categorizer.py` (about a quarter covered: `stats`, `noise`, `suggest` and `review` are not), or retire it now that the tag page does most of the same work
-- [ ] Ask twice before the popup deletes a video for good, as it does for a channel
+- ~~Ask twice before the popup deletes a video for good, as it does for a channel~~
 - [ ] Compare tag names in Python, not with SQLite's `LOWER()`, in the tag queries (see the case-folding rule in `CLAUDE.md`). Nothing in the library is affected today
 - [ ] Retake `demo-screenshots/` — they predate the new Channels page
 - [ ] Pick up genuinely new upstream tags on a refresh — deliberately out of scope of the 2026-09-26 fix that stopped `refresh_video` re-applying yt-tags (it was silently restoring tag links the user had removed). Since 2026-12-23 hand edits always win, so removed Tags would stay removed; what is left to decide is whether new YouTube tags should change a video's Tags at all. As first written: doing this properly needs a way to distinguish "YouTube added a tag since ingest" from "the user removed this tag on purpose", which is a new piece of state, not a flag

@@ -726,6 +726,31 @@ describe('renderState', () => {
     expect(global.browser.bookmarks.remove).toHaveBeenCalledWith('b1');
   });
 
+  test.each([
+    ['video', 'btn-delete', '/videos/abc123/delete',
+      () => popup.renderState(document.getElementById('root'), airchivistUrl, tabUrl, 'T',
+        { status: 'hidden', title: 'V', video_id: 'abc123' })],
+    ['channel', 'btn-delete-channel', '/api/channel/delete',
+      () => popup.renderChannelState(document.getElementById('root'), airchivistUrl, 'https://www.youtube.com/@c', 'T',
+        { status: 'hidden', channel_name: 'C' })],
+  ])('deleting a %s takes two separate clicks', async (_kind, id, path, render) => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ status: 'ok' }) });
+    render();
+    const button = document.getElementById(id);
+    const click = detail => button.dispatchEvent(new MouseEvent('click', { detail }));
+
+    click(1);
+    click(2);  // the second half of a double-click
+    await flushPromises();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(button.textContent).toBe('Click again to delete');
+
+    click(1);
+    await flushPromises();
+    expect(global.fetch.mock.calls.map(([url]) => url)).toEqual([airchivistUrl + path]);
+    expect(document.getElementById('root').innerHTML).toContain('Deleted');
+  });
+
   test('hidden offers Restore and Delete wired to the video id', () => {
     popup.renderState(root, airchivistUrl, tabUrl, 'T', {
       status: 'hidden', title: 'V', video_id: 'abc123',

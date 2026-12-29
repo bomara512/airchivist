@@ -45,7 +45,7 @@ For a video, it asks `/api/status` first and nothing is saved until a button is 
 
 - **Not saved**: Add, with optional "Add to Watch Later" and "Mark as favorite" boxes.
 - **Saved**: Archive, and toggles for Watch Later and favorite.
-- **Archived**: Restore, or Delete permanently. A channel's Delete asks for a second click; a video's doesn't (see `TODO.md`).
+- **Archived**: Restore, or Delete permanently. Delete asks for a second click, for videos and channels alike (`onSecondClick`), and a double-click counts as one.
 
 Add (`doAdd`) creates the Firefox bookmark and calls `/api/add` in parallel, on purpose: a video Airchivist can't fetch is still worth a browser bookmark. If only one works, the popup says which. Adding a channel is different and waits for the server's answer first.
 

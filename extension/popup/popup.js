@@ -282,6 +282,21 @@ async function initFavoriteToggle(airchivistUrl, tabUrl) {
   });
 }
 
+// Deleting can't be undone, so the first click only asks. The second half of a
+// double-click (detail 2) doesn't count as an answer.
+function onSecondClick(id, action) {
+  const button = document.getElementById(id);
+  let asked = false;
+  button.addEventListener('click', event => {
+    if (event.detail > 1) return;
+    if (asked) {
+      action();
+      return;
+    }
+    asked = true;
+    button.textContent = 'Click again to delete';
+  });
+}
 
 function renderState(root, airchivistUrl, tabUrl, tabTitle, data) {
   if (data.status === 'not_found') {
@@ -339,7 +354,7 @@ function renderState(root, airchivistUrl, tabUrl, tabTitle, data) {
       <button id="btn-delete" class="action-btn action-btn--danger" style="margin-top:0.25rem">Delete permanently</button>
     `;
     document.getElementById('btn-restore').addEventListener('click', () => doRestore(airchivistUrl, data.video_id));
-    document.getElementById('btn-delete').addEventListener('click', () => doDelete(airchivistUrl, data.video_id));
+    onSecondClick('btn-delete', () => doDelete(airchivistUrl, data.video_id));
     return;
   }
 
@@ -399,11 +414,8 @@ function renderChannelState(root, airchivistUrl, channelUrl, tabTitle, data) {
       <button id="btn-delete-channel" class="action-btn action-btn--danger" style="margin-top:0.25rem">Delete permanently</button>
     `;
     onClick('btn-restore-channel', 'unhide', 'Restoring…', 'Restored');
-    const deleteBtn = document.getElementById('btn-delete-channel');
-    deleteBtn.addEventListener('click', () => {
-      deleteBtn.textContent = 'Click again to delete';
-      onClick('btn-delete-channel', 'delete', 'Deleting…', 'Deleted');
-    }, { once: true });
+    onSecondClick('btn-delete-channel', () =>
+      doChannelAction(airchivistUrl, savedUrl, 'delete', 'Deleting…', 'Deleted'));
     return;
   }
   if (data.status === 'not_found') {

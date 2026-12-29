@@ -6,6 +6,14 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ## 2026-12-28
 
+### fix: deleting a video from the popup asks first
+
+"Delete permanently" now changes to "Click again to delete", as it already did for channels. A double-click
+counts as one click, for both.
+
+- Pro: one stray click, or a double-click, no longer deletes a video for good.
+- Con: deleting several archived videos takes one more click each.
+
 ### feat: back up and restore the library
 
 `airchivist-web --db FILE --backup` saves a dated copy and checks it. `--restore FILE` asks, keeps the current
