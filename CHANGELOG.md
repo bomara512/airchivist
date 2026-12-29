@@ -6,6 +6,29 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate �
 
 ## 2026-12-28
 
+### chore: health check — tests that check more, docs that match the code
+
+**Tests**
+- Nine crawler tests contacted YouTube on every run and passed whether or not it answered. They now fake
+  the channel fetch too, and any Python test that looks up a host name fails.
+- New tests for "Load more" in the library, "mark watched" recording a visit, and saving a new video's
+  YouTube tags. Each was confirmed to fail when that code is broken.
+- Preflight, CORS, 400 and 404 checks are made once for every `/api/` route instead of repeated per route.
+- Pro: the suite takes about a third of the time, needs no network, and covers new API routes by itself.
+- Con: when one of the shared checks fails, the route is in the message, not in the test's name.
+
+**Docs**
+- `plan-webapp.md`, `plan-crawler.md` and `plan-extension.md` are now `webapp.md`, `crawler.md` and
+  `extension.md` in `docs/architecture/`, because they describe the app today rather than plan it. Older
+  entries and dated specs keep the old names.
+- They lost their original build steps, which described modules, tables and an options page that
+  don't exist. Decisions still in force were kept.
+- The README now says how to install the package that AI suggestions need.
+
+**Removed**: the `--api-key` option, which did nothing; `requests` and `google-api-python-client`, which nothing
+used; two functions only tests called; an unused template; and generated coverage reports from git.
+- Con: a saved command that still passes `--api-key` now stops with an error.
+
 ### change: favorite channels work like favorite videos
 
 Starred channels are now favorites, with the same ★ button as videos. The Starred section is gone:

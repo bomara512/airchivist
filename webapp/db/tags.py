@@ -17,16 +17,6 @@ def _inserted_id(cursor: sqlite3.Cursor) -> int:
     return cursor.lastrowid
 
 
-def get_all_tags(conn: sqlite3.Connection) -> list[dict]:
-    rows = conn.execute("""
-        SELECT t.id, t.name, COUNT(vt.video_id_fk) as video_count
-        FROM tags t
-        LEFT JOIN video_tags vt ON vt.tag_id_fk = t.id
-        GROUP BY t.id, t.name
-    """).fetchall()
-    return [dict(r) for r in rows]
-
-
 def get_tags_for_video(conn: sqlite3.Connection, video_id: str) -> list[str]:
     rows = conn.execute("""
         SELECT t.name FROM tags t
@@ -282,8 +272,6 @@ def create_canonical_tag(conn: sqlite3.Connection, name: str) -> int:
     cursor = conn.execute("INSERT INTO tags (name, is_canonical) VALUES (?, 1)", (name,))
     conn.commit()
     return _inserted_id(cursor)
-
-
 
 
 def collapse_case_variants(conn: sqlite3.Connection) -> tuple[int, int]:

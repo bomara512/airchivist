@@ -79,8 +79,7 @@ airchivist-crawler -i path/to/bookmarks.json -o airchivist.db
 This fetches metadata (title, description, view count, duration, thumbnail, channel) for
 every YouTube video and channel link found, via `yt-dlp`. It's polite by default (a delay
 between requests) and safe to re-run — already-fetched videos are skipped unless you pass
-`--force-refresh`. Run `airchivist-crawler --help` for all options. (`--api-key` is
-accepted but **not implemented** — it is ignored, and everything goes through `yt-dlp`.)
+`--force-refresh`. Run `airchivist-crawler --help` for all options.
 
 The bare `-i`/`-o` form above is unchanged and keeps working exactly as shown. It's shorthand
 for the explicit `ingest` subcommand, which takes the same flags:
@@ -195,11 +194,12 @@ database. Back it up first; AI suggestions stored by older versions are dropped.
 
 ## Optional: AI-assisted tag suggestions
 
-Set an Anthropic API key before starting the webapp to get a **Suggest Tags** button on the
+Install the extra package once, then set an Anthropic API key before starting the webapp to get a **Suggest Tags** button on the
 Tags page. It sends your tag and group names with how many videos
 each tag is on, never titles or links, and only when clicked:
 
 ```bash
+pip install -e ".[ai]"
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
@@ -218,6 +218,8 @@ python -m pytest -q   # backend (Python)
 npm install
 npm test               # extension (Jest) — requires Node.js
 ```
+
+The Python tests never use the network; one that tries fails.
 
 A warning from either suite counts as a failure here, not as cleanup for
 later — see `CLAUDE.md`.

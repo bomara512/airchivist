@@ -592,12 +592,6 @@ class TestFlagsBeforeTheSubcommand:
         )
         assert args.force_refresh is True
 
-    def test_api_key_is_not_accepted_on_refresh(self, tmp_path):
-        """Nothing under crawler/ reads args.api_key, and the flag was never
-        implemented for refresh at all."""
-        with pytest.raises(SystemExit):
-            cli._build_parser().parse_args(["refresh", "--db", "x", "--api-key", "AIza"])
-
 
 class TestIngestStaysBackwardCompatible:
     def test_a_bare_input_output_invocation_still_ingests(self, tmp_path, monkeypatch):

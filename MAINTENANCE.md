@@ -30,7 +30,7 @@ To tidy one Tag, open it. **Included** lists its YouTube tags: every video with 
 
 ## Periodic batch pass (large backlogs)
 
-Run the CLI tool after adding many videos or when the pool count is large:
+Run the CLI tool after adding many videos or when the Unsorted count is large (it needs `pip install -e ".[ai]"`):
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
@@ -73,5 +73,5 @@ If a Tag is wrong on many videos, choose **Open Tag**. Exclude the YouTube tag t
 | Sorting, Tags, groups | `/tags` |
 | Tags on one video | Right-click its card |
 | Bulk CLI categorization | `tools/tag_categorizer.py` |
-| How Tags are worked out | `plan-webapp.md`, `docs/adr/0001-compute-video-tags.md` |
+| How Tags are worked out | `docs/architecture/webapp.md`, `docs/adr/0001-compute-video-tags.md` |
 | What the words mean | `GLOSSARY.md` |

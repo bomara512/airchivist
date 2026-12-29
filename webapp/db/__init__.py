@@ -38,7 +38,6 @@ from webapp.db.tags import (
     create_canonical_tag,
     create_tag,
     delete_tag,
-    get_all_tags,
     get_canonical_tags_for_filter_grouped,
     get_canonical_tags_for_video,
     get_tag_names,
@@ -92,7 +91,7 @@ __all__ = [
     "init_webapp_tables",
     # tags
     "add_video_tag", "collapse_case_variants", "create_canonical_tag", "create_tag",
-    "delete_tag", "get_all_tags", 
+    "delete_tag",
     "get_canonical_tags_for_filter_grouped", "get_canonical_tags_for_video",
     "get_tag_names",
     "get_tags_for_video", "get_unclassified_tags", "link_youtube_tag",

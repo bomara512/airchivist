@@ -1,6 +1,4 @@
 yt-dlp
 beautifulsoup4
-requests
-google-api-python-client
 flask>=3.0
 anthropic  # optional: enables LLM tag suggestions on the Tags page

@@ -167,6 +167,19 @@ class TestIndexFilterQuickWins:
         assert 'name="duration"' in body and 'name="watch_status"' in body
 
 
+def test_loading_more_of_the_library_continues_the_list(client, monkeypatch):
+    monkeypatch.setattr("webapp.routes.PAGE_SIZE", 3)
+    query = "/?sort_by=title&sort_dir=asc"
+    first = client.get(query).text
+    more = client.get(f"{query}&page=2&append=1", headers={"HX-Request": "true"}).text
+    titles = ("Advanced Chords", "Guitar Lesson 1", "Pad Thai Tutorial", "Thai Food Recipe")
+    grid = first[first.index('id="video-grid"'):]
+    assert [title in grid for title in titles] == [True, True, True, False]
+    assert [title in more for title in titles] == [False, False, False, True]
+    assert "load-more-btn" in first and "load-more-btn" not in more
+    assert "<html" not in more
+
+
 class TestVisitRoute:
     def test_redirects_to_youtube(self, client):
         resp = client.get("/visit/aaaaaaaaaa1")
@@ -174,9 +187,8 @@ class TestVisitRoute:
         assert "youtube.com" in resp.headers["Location"]
 
     def test_increments_view_count(self, client):
-        client.get("/visit/aaaaaaaaaa1")
-        resp = client.get("/")
-        assert resp.status_code == 200
+        client.get("/visit/aaaaaaaaaa2")
+        assert _query_one(client, "SELECT personal_view_count FROM videos WHERE video_id = 'aaaaaaaaaa2'") == 4
 
     def test_unknown_video_returns_404(self, client):
         resp = client.get("/visit/doesnotexist")
@@ -184,18 +196,10 @@ class TestVisitRoute:
 
 
 class TestMarkWatchedRoute:
-    def test_returns_204(self, client):
-        resp = client.post("/videos/aaaaaaaaaa1/mark-watched")
-        assert resp.status_code == 204
 
-    def test_increments_personal_view_count(self, client):
-        client.post("/videos/aaaaaaaaaa1/mark-watched")
-        resp = client.get("/")
-        assert b"[1]" in resp.data
-
-    def test_unknown_video_returns_404(self, client):
-        resp = client.post("/videos/doesnotexist/mark-watched")
-        assert resp.status_code == 404
+    def test_records_a_visit(self, client):
+        assert client.post("/videos/aaaaaaaaaa2/mark-watched").status_code == 204
+        assert _query_one(client, "SELECT personal_view_count FROM videos WHERE video_id = 'aaaaaaaaaa2'") == 4
 
 
 class TestRemoveFromRediscoverShelfRoute:
@@ -445,11 +449,6 @@ class TestApiStatus:
         assert data["status"] == "hidden"
         assert data["video_id"] == "aaaaaaaaaa1"
 
-    def test_invalid_url(self, client):
-        resp = client.get("/api/status?url=https://example.com/not-youtube")
-        assert resp.status_code == 400
-        assert resp.get_json()["status"] == "error"
-
 
 class TestApiStatusBatch:
     def test_mixed_results(self, client):
@@ -474,14 +473,6 @@ class TestApiStatusBatch:
         assert "aaaaaaaaaa1" in data
         assert data["aaaaaaaaaa1"] == "exists"
 
-    def test_cors_header_present(self, client):
-        resp = client.post("/api/status/batch", json={"ids": []})
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/status/batch")
-        assert resp.status_code == 204
-
 
 class TestApiHide:
     def test_hides_video(self, client):
@@ -490,24 +481,6 @@ class TestApiHide:
         data = resp.get_json()
         assert data["status"] == "hidden"
         assert data["title"] == "Guitar Lesson 1"
-
-    def test_unknown_video_returns_error(self, client):
-        resp = client.post("/api/hide", json={"url": "https://www.youtube.com/watch?v=XXXXXXXXXXX"})
-        assert resp.status_code == 404
-        assert resp.get_json()["status"] == "error"
-
-    def test_invalid_url_returns_error(self, client):
-        resp = client.post("/api/hide", json={"url": "https://example.com"})
-        assert resp.status_code == 400
-        assert resp.get_json()["status"] == "error"
-
-    def test_cors_header_present(self, client):
-        resp = client.post("/api/hide", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/hide")
-        assert resp.status_code == 204
 
 
 class TestFavoriteToggle:
@@ -650,6 +623,15 @@ class TestApiAddNewVideo:
             client, "SELECT personal_view_count FROM videos WHERE video_id = ?", ("newvid00001",)
         ) == 1, "the add path must record a visit"
 
+    def test_saves_the_videos_youtube_tags_and_category(self, client, monkeypatch):
+        meta = self._fake_meta()
+        meta.yt_tags, meta.yt_categories = ["Widgetry"], ["Education"]
+        monkeypatch.setattr("crawler.metadata_fetcher.fetch_metadata", lambda video_id, delay=0: meta)
+        client.post("/api/add", json={"url": meta.url})
+        assert _query_one(client, "SELECT group_concat(name) FROM (SELECT t.name FROM tags t "
+                          "JOIN video_tags vt ON vt.tag_id_fk = t.id JOIN videos v ON v.id = vt.video_id_fk "
+                          "WHERE v.video_id = 'newvid00001' ORDER BY t.name)") == "education,widgetry"
+
     def test_failed_fetch_returns_error_with_http_200(self, client, monkeypatch):
         # HTTP 200 with an "error" body is deliberate and extension-dependent:
         # the row is still written and the caller shows the message.
@@ -736,24 +718,6 @@ class TestApiWatchLaterAdd:
         data = resp.get_json()
         assert data["status"] == "already_in_queue"
 
-    def test_invalid_video_returns_error(self, client):
-        resp = client.post("/api/watch-later/add", json={"url": "https://www.youtube.com/watch?v=XXXXXXXXXXX"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-
-    def test_invalid_url_returns_error(self, client):
-        resp = client.post("/api/watch-later/add", json={"url": "https://example.com"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-
-    def test_cors_header_present(self, client):
-        resp = client.post("/api/watch-later/add", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/watch-later/add")
-        assert resp.status_code == 204
-
 
 class TestApiWatchLaterRemove:
     def test_remove_video_returns_removed(self, client):
@@ -761,12 +725,6 @@ class TestApiWatchLaterRemove:
         resp = client.post("/api/watch-later/remove", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
         data = resp.get_json()
         assert data["status"] == "removed"
-
-    def test_remove_nonexistent_video_returns_error(self, client):
-        resp = client.post("/api/watch-later/remove", json={"url": "https://www.youtube.com/watch?v=XXXXXXXXXXX"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-        assert resp.status_code == 404
 
     def test_remove_not_in_queue_returns_error(self, client):
         resp = client.post("/api/watch-later/remove", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
@@ -781,15 +739,6 @@ class TestApiWatchLaterRemove:
         assert b"Guitar Lesson 1" not in resp.data
         assert b"Your queue is empty" in resp.data
 
-    def test_cors_header_present(self, client):
-        client.post("/api/watch-later/add", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
-        resp = client.post("/api/watch-later/remove", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/watch-later/remove")
-        assert resp.status_code == 204
-
 
 class TestApiWatchLaterStatus:
     def test_status_for_queued_video(self, client):
@@ -802,25 +751,6 @@ class TestApiWatchLaterStatus:
         resp = client.post("/api/watch-later/status", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
         data = resp.get_json()
         assert data["in_queue"] is False
-
-    def test_nonexistent_video_returns_error(self, client):
-        resp = client.post("/api/watch-later/status", json={"url": "https://www.youtube.com/watch?v=XXXXXXXXXXX"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-        assert resp.status_code == 404
-
-    def test_invalid_url_returns_error(self, client):
-        resp = client.post("/api/watch-later/status", json={"url": "https://example.com"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-
-    def test_cors_header_present(self, client):
-        resp = client.post("/api/watch-later/status", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/watch-later/status")
-        assert resp.status_code == 204
 
 
 class TestApiFavoriteAdd:
@@ -843,27 +773,6 @@ class TestApiFavoriteAdd:
         resp = client.post("/api/favorite/add", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
         data = resp.get_json()
         assert data["status"] == "added"
-
-    def test_invalid_video_returns_error(self, client):
-        resp = client.post("/api/favorite/add", json={"url": "https://www.youtube.com/watch?v=XXXXXXXXXXX"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-        assert resp.status_code == 404
-
-    def test_invalid_url_returns_error(self, client):
-        resp = client.post("/api/favorite/add", json={"url": "https://example.com"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-        assert resp.status_code == 400
-
-    def test_cors_header_present(self, client):
-        resp = client.post("/api/favorite/add", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/favorite/add")
-        assert resp.status_code == 204
-        assert "Access-Control-Allow-Origin" in resp.headers
 
 
 class TestApiFavoriteRemove:
@@ -888,26 +797,6 @@ class TestApiFavoriteRemove:
         data = resp.get_json()
         assert data["status"] == "removed"
 
-    def test_invalid_video_returns_error(self, client):
-        resp = client.post("/api/favorite/remove", json={"url": "https://www.youtube.com/watch?v=XXXXXXXXXXX"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-        assert resp.status_code == 404
-
-    def test_invalid_url_returns_error(self, client):
-        resp = client.post("/api/favorite/remove", json={"url": "https://example.com"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-        assert resp.status_code == 400
-
-    def test_cors_header_present(self, client):
-        resp = client.post("/api/favorite/remove", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/favorite/remove")
-        assert resp.status_code == 204
-
 
 class TestApiFavoriteStatus:
     def test_status_for_favorited_video(self, client):
@@ -920,25 +809,6 @@ class TestApiFavoriteStatus:
         resp = client.post("/api/favorite/status", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
         data = resp.get_json()
         assert data["is_favorite"] is False
-
-    def test_nonexistent_video_returns_error(self, client):
-        resp = client.post("/api/favorite/status", json={"url": "https://www.youtube.com/watch?v=XXXXXXXXXXX"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-        assert resp.status_code == 404
-
-    def test_invalid_url_returns_error(self, client):
-        resp = client.post("/api/favorite/status", json={"url": "https://example.com"})
-        data = resp.get_json()
-        assert data["status"] == "error"
-
-    def test_cors_header_present(self, client):
-        resp = client.post("/api/favorite/status", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/favorite/status")
-        assert resp.status_code == 204
 
 
 class TestApiChannelStatus:
@@ -966,11 +836,6 @@ class TestApiChannelStatus:
         assert data["status"] == "exists"
         assert data["channel_name"] == "Tracked Chan"
 
-    def test_non_channel_url_returns_400(self, client):
-        resp = client.get("/api/channel/status?url=https://example.com/foo")
-        assert resp.status_code == 400
-        assert resp.get_json()["status"] == "error"
-
     def test_accepts_a_bare_legacy_channel_url(self, client):
         resp = client.get("/api/channel/status?url=https://www.youtube.com/OldStyleName")
         assert resp.status_code == 200
@@ -989,15 +854,6 @@ class TestApiChannelStatus:
             "/api/channel/status?url=https://www.youtube.com/channel/UCstub1"
         ).get_json()
         assert data["status"] == "not_found"
-
-    def test_cors_header_present(self, client):
-        resp = client.get("/api/channel/status?url=https://www.youtube.com/@nobody")
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/channel/status")
-        assert resp.status_code == 204
-        assert "Access-Control-Allow-Origin" in resp.headers
 
 
 class TestApiChannelAdd:
@@ -1118,19 +974,6 @@ class TestApiChannelAdd:
         url = "https://www.youtube.com/OldStyleName"
         assert client.post("/api/channel/add", json={"url": url}).get_json()["status"] == "added"
         assert client.get("/api/channel/status", query_string={"url": url}).get_json()["status"] == "exists"
-
-    def test_cors_header_present(self, client, monkeypatch):
-        monkeypatch.setattr(
-            "crawler.metadata_fetcher.fetch_channel_metadata",
-            lambda url, delay=0: self._fake_meta(),
-        )
-        resp = client.post("/api/channel/add", json={"url": "https://www.youtube.com/@added"})
-        assert "Access-Control-Allow-Origin" in resp.headers
-
-    def test_options_preflight(self, client):
-        resp = client.options("/api/channel/add")
-        assert resp.status_code == 204
-        assert "Access-Control-Allow-Origin" in resp.headers
 
 
 def _channels(client, *rows, videos=()):
@@ -1353,11 +1196,6 @@ class TestChannelActions:
             unknown = self._post(client, action, url)
             assert (unknown.status_code, unknown.json["error"]) == (404, "Channel not found")
             assert "Access-Control-Allow-Origin" in unknown.headers
-
-    @pytest.mark.parametrize("action", ACTIONS)
-    def test_options_preflight(self, client, action):
-        resp = client.options(f"/api/channel/{action}")
-        assert resp.status_code == 204 and "Access-Control-Allow-Origin" in resp.headers
 
     @pytest.mark.parametrize("url", [URL, "https://www.youtube.com/user/another"])
     def test_adding_an_archived_channel_says_so_and_leaves_it(self, client, monkeypatch, url):

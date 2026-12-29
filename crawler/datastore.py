@@ -287,13 +287,6 @@ class Datastore:
         ).fetchall()
         return [r[0] for r in rows]
 
-    def set_fetch_status(self, video_id: str, status: str, error: str | None = None) -> None:
-        self._conn.execute(
-            "UPDATE videos SET fetch_status = ?, fetch_error = ? WHERE video_id = ?",
-            (status, error, video_id),
-        )
-        self._conn.commit()
-
     def mark_fetch_attempted(self, video_id: str) -> None:
         """Record that a fetch was tried, without recording an outcome.
 

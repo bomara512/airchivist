@@ -9,12 +9,11 @@ requires-python = ">=3.12"
 dependencies = [
     "yt-dlp",
     "beautifulsoup4",
-    "requests",
-    "google-api-python-client",
     "flask>=3.0",
 ]
 
 [project.optional-dependencies]
+ai = ["anthropic"]  # tag suggestions
 dev = [
     "pytest",
     "pytest-cov",

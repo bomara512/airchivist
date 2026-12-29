@@ -273,16 +273,6 @@ class TestAutoTagging:
 
 
 class TestMisc:
-    def test_set_fetch_status(self, tmp_path):
-        with Datastore(tmp_path / "test.db") as ds:
-            ds.upsert_video(_make_metadata(), _make_bookmark())
-            ds.set_fetch_status("abc12345678", "error", "Network timeout")
-            row = ds._conn.execute(
-                "SELECT fetch_status, fetch_error FROM videos WHERE video_id=?",
-                ("abc12345678",),
-            ).fetchone()
-            assert row[0] == "error"
-            assert row[1] == "Network timeout"
 
     def test_count_videos(self, tmp_path):
         with Datastore(tmp_path / "test.db") as ds:
@@ -808,7 +798,6 @@ class TestTagsFromIngest:
             assert "new" not in ds.get_tags_for_video("aaaaaaaaaa1")
 
 
-
 class TestUpsertVideoPreservesOnFailure:
     """Same hazard, older path: `--force-refresh` over a bookmarks file containing a
     since-deleted video would otherwise NULL out its title."""
@@ -852,8 +841,8 @@ class TestMarkFetchAttempted:
                               fetch_status=FetchStatus.OK),
                 Bookmark(url="u", title="T"),
             )
-            ds.set_fetch_status("aaaaaaaaaa1", FetchStatus.DELETED, "Video unavailable")
-            ds._conn.execute("UPDATE videos SET last_fetched_at = '2020-01-01T00:00:00+00:00'")
+            ds._conn.execute("UPDATE videos SET fetch_status = 'deleted', fetch_error = 'Video unavailable', "
+                             "last_fetched_at = '2020-01-01T00:00:00+00:00'")
             ds._conn.commit()
 
             ds.mark_fetch_attempted("aaaaaaaaaa1")

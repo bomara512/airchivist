@@ -1,4 +1,6 @@
-# Airchivist Web Interface — Implementation Plan
+# Airchivist Web Interface
+
+How the web app works today and why. How it was first built is in git history.
 
 ## Overview
 
@@ -24,38 +26,21 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 
 ## File Structure
 
-```
-airchivist/
-├── webapp/
-│   ├── __init__.py
-│   ├── app.py                  # Flask application factory
-│   ├── cli.py                  # Entry point: parses --db arg, calls create_app()
-│   ├── db/                     # SQLite query and write functions, split by domain
-│   ├── routes.py               # Library, channels, queue and extension API routes
-│   ├── tag_routes.py           # The tag page and card-menu routes (blueprint `tags`)
-│   ├── filters.py              # Jinja2 template filters + user-facing label strings
-│   ├── timeutil.py             # as_utc() — shared by filters.py and db/videos.py
-│   └── templates/
-│       ├── base.html           # Shared layout, nav, HTMX script tag
-│       ├── index.html          # Main bookmarks table/card view
-│       ├── _video_row.html     # Partial: single table row (HTMX swap)
-│       ├── _video_grid.html    # Partial: card grid view (HTMX swap)
-│       ├── tags.html           # Shell of the tag page; tags.js draws it
-│       └── error.html          # Error page (DB not found, etc.)
-│   └── static/
-│       ├── style.css
-│       ├── tags.js             # The tag page
-│       ├── card-menus.js       # Right-click menus on video cards
-│       ├── tag-shared.js       # Escaping, requests and the Tag picker, used by both
-│       └── htmx.min.js         # Vendored (no CDN dependency for local use)
-├── tests/
-│   └── webapp/
-│       ├── __init__.py
-│       ├── conftest.py          # Fixtures: test Flask app, seeded in-memory SQLite DB
-│       ├── test_db.py
-│       ├── test_routes.py
-│       └── test_filters.py
-```
+| Path | What it holds |
+|---|---|
+| `webapp/app.py` | `create_app`, the application factory |
+| `webapp/cli.py` | `airchivist-web`: options, one-time maintenance commands, starting the server |
+| `webapp/routes.py` | Library, channels, queue and extension API routes |
+| `webapp/tag_routes.py` | The tag page and card-menu routes (blueprint `tags`) |
+| `webapp/api.py` | Decorators every extension-facing route goes through |
+| `webapp/callers.py` | Which pages may call what; refuses other websites |
+| `webapp/video_filters.py`, `webapp/pagination.py` | The main list's query-string state; page links |
+| `webapp/filters.py` | Jinja2 filters and user-facing label strings |
+| `webapp/llm_tagger.py` | The AI calls |
+| `webapp/timeutil.py` | `as_utc()`, shared by `filters.py` and the DB layer |
+| `webapp/db/` | Every SQL statement, by domain (below) |
+| `webapp/templates/` | One template per page; names starting with `_` are partials |
+| `webapp/static/` | `style.css`; `tags.js` (tag page), `card-menus.js` (right-click menus), `tag-shared.js` (used by both), `channels.js`, `shelf.js` (Rediscover and Explore); `htmx.min.js`, vendored so nothing loads from a CDN |
 
 ---
 
@@ -75,7 +60,8 @@ airchivist/
 | `groups.py` | Tag group CRUD and membership |
 | `aliases.py` | Includes (`tag_aliases` rows): add, find |
 | `tag_migration.py` | One-off conversion to computed Tags and the overlap review; run only by the CLI |
-| `channels.py` | Channel CRUD and lookup |
+| `channels.py` | Channel lookup, listing and changes |
+| `channel_explore.py` | Which six channels Explore shows |
 | `schema.py` | `init_webapp_tables` (creates/migrates all tables) |
 
 No route issues SQL directly: `webapp/routes.py` and `webapp/tag_routes.py` contain zero `g.db.execute(...)`
@@ -91,82 +77,20 @@ two of which used subtly different spellings of the same check), and
 `GROUP_CONCAT` + double `LEFT JOIN` that four list queries spell out. The `""`
 normalization matters because templates call `.split(",")` on `tags`.
 
-### Functions in `db.py`
+### Notes on particular functions
 
-```python
-# Read functions
-def get_all_videos(conn, sort_by='date_added', sort_dir='desc',
-                   channel=None, tag=None, search=None,
-                   page=1, page_size=None, unwatched_first=False) -> list[dict]
+Signatures are in the code; these are the points it doesn't make obvious.
 
-def count_videos(conn, channel=None, tag=None, search=None) -> int
-
-def get_video_by_id(conn, video_id: str) -> dict | None
-
-def get_video_channel_names(conn) -> list[str]       # distinct non-null channel_name values from videos, alphabetized (for filter dropdown)
-
-
-def get_channel(conn, channel_id: str) -> dict | None # single channel by channel_id
-
-def get_tag_names(conn) -> list[str]           # every Tag, for the card menu's picker
-
-def get_all_tags(conn) -> list[dict]           # id, name, video_count
-
-def get_tags_for_video(conn, video_id: str) -> list[str]
-
-def get_stats(conn) -> dict                    # total_videos, total_channels, fetch_errors, hidden_count
-
-# Write functions
-def record_visit(conn, video_id: str) -> None  # increments personal_view_count, sets date_last_viewed, sets is_watched = 1
-def set_watched(conn, video_id: str, value: bool) -> None  # sets is_watched only; never touches personal_view_count
-
-def create_tag(conn, name: str) -> int
-
-def delete_tag(conn, tag_id: int) -> None           # stops it being a Tag; never deletes the row, which is also a YouTube tag
-
-def merge_tags(conn, source_id: int, target_id: int) -> None   # target takes over includes, name, hand edits
-
-def add_video_tag(conn, video_id: str, tag_id: int) -> None      # hand edit; ValueError if not a Tag
-
-def link_youtube_tag(conn, video_id: str, name: str) -> None      # record a YouTube tag
-
-def remove_video_tag(conn, video_id: str, tag_id: int) -> None   # hand edit
-
-def hide_video(conn, video_id: str) -> None
-def unhide_video(conn, video_id: str) -> None
-def delete_video(conn, video_id: str) -> None        # hard delete; video_tags cascade
-def get_hidden_videos(conn, sort_by, sort_dir, page, page_size) -> list[dict]
-def count_hidden_videos(conn) -> int
-
-def init_webapp_tables(db_path: str) -> None   # creates webapp extension tables if missing; applies column migrations
-                                                # `videos.is_watched` (BOOLEAN NOT NULL DEFAULT 0) is added via a dedicated
-                                                # guarded ALTER (not the generic migration loop) because it also needs a
-                                                # one-time backfill: rows with personal_view_count > 0 are set to 1 the
-                                                # first time the ALTER succeeds. On later startups the ALTER raises
-                                                # OperationalError and the whole block (including the backfill UPDATE) is
-                                                # skipped, so a video the user manually un-marks stays unwatched across
-                                                # restarts. `is_watched` is now the source of truth for "unwatched" —
-                                                # `_build_where(unwatched_only=True)`, `record_visit`, and
-                                                # `generate_rediscover_shelf`'s pool split all key off it rather than
-                                                # `personal_view_count`, and `set_watched` toggles it independently of
-                                                # the view-count history. Exposed via `POST /videos/<id>/watched`
-                                                # (toggles current value, returns `{"is_watched": bool}`) and the
-                                                # `.watched-btn` (&#10003;) card overlay button, mirroring the
-                                                # favorite star in shape/wiring.
-                                                # `videos.is_favourite` was renamed to `is_favorite` (US spelling) via a
-                                                # guarded `ALTER TABLE ... RENAME COLUMN`, which runs BEFORE the generic
-                                                # migration loop below — a pre-existing database still has the old
-                                                # column and must be renamed first, so the generic loop's `is_favorite`
-                                                # ADD COLUMN entry correctly no-ops afterward; a brand-new database has
-                                                # neither column yet, so the rename fails harmlessly and the ADD COLUMN
-                                                # entry creates it fresh instead.
-def collapse_case_variants(conn) -> tuple[int, int]  # one-time admin: lowercases names in Python, merging duplicates;
-                                                # returns (merged, renamed); NOT called at startup
-
-# Constants (enums)
-# crawler/models.py: FetchStatus(StrEnum) — PENDING, OK, ERROR, PRIVATE, DELETED
-# webapp/db.py:      MatchType(StrEnum)   — EXACT, PREFIX, CONTAINS
-```
+- `delete_tag` stops a row being a Tag and never deletes it, because the same row is also a YouTube tag.
+- `add_video_tag` and `remove_video_tag` record hand edits. `link_youtube_tag` records a YouTube tag.
+- `set_watched` only sets `is_watched`, never `personal_view_count`. `is_watched` is what "unwatched" means
+  everywhere: the filter, the Rediscover pool and the card's ✓. It was filled once from
+  `personal_view_count > 0`, only when the column was first added, so a video marked unwatched stays so.
+- `init_webapp_tables` renames old columns (`is_favourite`, `is_starred`, both now `is_favorite`) before adding
+  missing ones, so that a renamed column counts as present. It checks for the old column rather than
+  trying the rename and ignoring errors, which could hide a real failure and lose every favorite.
+- `collapse_case_variants` runs only through `--normalize-tags`, never at startup.
+- `FetchStatus` and `MatchType` are StrEnums in `crawler/models.py`.
 
 `get_all_videos` and `count_videos` share a `_build_where` helper that composes the `WHERE` clause and params list from the filter arguments; its parameters are keyword-only so the two call sites cannot drift positionally. `is_hidden = 0` is always applied as a base condition — hidden videos are never shown in the main index regardless of status. The status condition is different: by default it's `v.fetch_status = 'ok'` (only watchable videos show), but this is itself just one entry in the `fetch_status` filter below, not a separate hardcoded clause — see that section for why. `get_hidden_videos` deliberately does *not* use `_build_where` and applies no `fetch_status` filter: a video you archived should stay visible on the Archived page even if its metadata fetch failed, so the two cannot be merged. `get_all_videos` appends `LIMIT ? OFFSET ?` when `page_size` is not `None`. The `sort_by` column name is validated against `ALLOWED_SORT_COLUMNS` before string interpolation (column names cannot be parameterized in SQLite). `sort_dir` is validated against `{'asc', 'desc'}`.
 
@@ -175,7 +99,7 @@ def collapse_case_variants(conn) -> tuple[int, int]  # one-time admin: lowercase
 - `unwatched_only: bool` — adds `v.is_watched = 0`.
 - `duration: str | None` — one of `"short"`, `"medium"`, `"long"`, looked up in the `_DURATION_BUCKETS` allow-list (`short` < 5 min, `medium` 5–20 min, `long` >= 20 min, all on `v.duration_seconds`). A video with a NULL `duration_seconds` matches none of the three buckets — accepted, since guessing a bucket for missing data would be more misleading than omitting it.
 - `added_within: int | None` — one of `7`, `30`, `90`, `365` (days), validated against the `_ADDED_WITHIN_DAYS` frozenset, then applied as `v.date_added >= date('now', '-N days')`.
-- `fetch_status: str | None` — one of `"ok"`, `"dead"`, `"deleted"`, `"private"`, `"error"`, looked up in the `_FETCH_STATUS_CLAUSES` allow-list. `"dead"` is `COALESCE(v.fetch_status, '') != 'ok'` — "show me everything the refresh (see `plan-crawler.md`) found is no longer watchable" — and the three concrete statuses narrow further. The `COALESCE` is load-bearing, not defensive: SQL three-valued logic evaluates `NULL != 'ok'` to `NULL` rather than true, so a row whose `fetch_status` was never written was excluded from `"dead"` *and* from the default `"ok"` view — unreachable from the main list by any filter at all (fixed 2026-09-26). **This clause replaces the base status condition rather than appending to it.** The default "only watchable videos" view is itself expressed as `_FETCH_STATUS_CLAUSES["ok"]`, so if a passed-in `fetch_status` clause were *appended* to a hardcoded `v.fetch_status = 'ok'` base clause, the two would conjoin into e.g. `fetch_status = 'ok' AND fetch_status = 'deleted'`, which no row can ever satisfy — the filter would silently return zero rows instead of erroring, and every test that only checks "the right rows came back" for the *other* filters would still pass, hiding the bug. `_build_where` picks exactly one status clause (the requested one, or `"ok"` if none was requested) and uses that alone.
+- `fetch_status: str | None` — one of `"ok"`, `"dead"`, `"deleted"`, `"private"`, `"error"`, looked up in the `_FETCH_STATUS_CLAUSES` allow-list. `"dead"` is `COALESCE(v.fetch_status, '') != 'ok'` — "show me everything the refresh (see `docs/architecture/crawler.md`) found is no longer watchable" — and the three concrete statuses narrow further. The `COALESCE` is load-bearing, not defensive: SQL three-valued logic evaluates `NULL != 'ok'` to `NULL` rather than true, so a row whose `fetch_status` was never written was excluded from `"dead"` *and* from the default `"ok"` view — unreachable from the main list by any filter at all (fixed 2026-09-26). **This clause replaces the base status condition rather than appending to it.** The default "only watchable videos" view is itself expressed as `_FETCH_STATUS_CLAUSES["ok"]`, so if a passed-in `fetch_status` clause were *appended* to a hardcoded `v.fetch_status = 'ok'` base clause, the two would conjoin into e.g. `fetch_status = 'ok' AND fetch_status = 'deleted'`, which no row can ever satisfy — the filter would silently return zero rows instead of erroring, and every test that only checks "the right rows came back" for the *other* filters would still pass, hiding the bug. `_build_where` picks exactly one status clause (the requested one, or `"ok"` if none was requested) and uses that alone.
 
 Both allow-lists — plus `_FETCH_STATUS_CLAUSES` — live next to `_build_where` in `webapp/db/videos.py`. As with `sort_by`, an unrecognized `duration`, `added_within`, or `fetch_status` raises `ValueError` rather than being interpolated — the `index` route's `try/except ValueError: abort(400)` (see below) turns that into an HTTP 400, e.g. `/?duration=epic`. `fetch_status` reaches the `index` route via `VideoListFilters.fetch_status` (see the toolbar section below) and a `<select name="fetch_status">`; cards whose own `fetch_status` is not `ok` also carry an availability badge (see "Availability badge" below), so a "dead" video is recognizable when mixed into a grouped or sorted view, not just when filtered to alone.
 
@@ -186,7 +110,7 @@ The `search` filter matches against three sources, all using word-prefix regex (
 2. `v.description`
 3. The video's YouTube tags (`video_tags`) and its Tags (`video_tag_computed`)
 
-So searching a tag name surfaces every video carrying that tag even if the word appears in no title or description. A fourth source — per-tag keywords, via a `tag_keywords` table — was removed on 2026-09-25: the table's only UI had been deleted, so nothing could write a row and the join could never match. Matching is word-prefix — "prik" will not match "pa**prik**a" (mid-word) but will match "prikling". This requires a Python `regexp` function registered on each SQLite connection via `conn.create_function("regexp", 2, _regexp)` in `app.py`'s `before_request` and in the test fixture's `_make_db`.
+So searching a tag name surfaces every video carrying that tag even if the word appears in no title or description. A fourth source — per-tag keywords, via a `tag_keywords` table — was removed on 2026-09-25: the table's only UI had been deleted, so nothing could write a row and the join could never match. Matching is word-prefix — "prik" will not match "pa**prik**a" (mid-word) but will match "prikling". This requires a Python `regexp` function registered on each SQLite connection via `conn.create_function("regexp", 2, _regexp)` in `app.py`'s `before_request` and in the test fixtures.
 
 ```python
 ALLOWED_SORT_COLUMNS = frozenset({
@@ -195,14 +119,7 @@ ALLOWED_SORT_COLUMNS = frozenset({
 })
 ```
 
-`record_visit` is a single atomic SQL statement:
-
-```sql
-UPDATE videos
-SET personal_view_count = personal_view_count + 1,
-    date_last_viewed = ?
-WHERE video_id = ?
-```
+`record_visit` is one `UPDATE`: it adds 1 to `personal_view_count`, dates `date_last_viewed` and sets `is_watched`.
 
 ---
 
@@ -219,7 +136,7 @@ The DDL is in `webapp/db/schema.py`. Columns beyond the fetched details:
 | Column | Meaning |
 |---|---|
 | `source_url` | The address it was bookmarked under; set means bookmarked |
-| `handle` | Its `@handle`, normalized (see `plan-crawler.md`) |
+| `handle` | Its `@handle`, normalized (see `docs/architecture/crawler.md`) |
 | `date_added` | When the user found it (`YYYY-MM-DD`): the bookmark's own date on import, else the day it was added |
 | `is_favorite` | As for videos. Never in Explore. Called `is_starred` for a day; renamed at startup |
 | `is_hidden`, `date_hidden` | Archived, as for videos |
@@ -325,7 +242,7 @@ This is transparent to the user — the click feels like a direct link — while
 
 ---
 
-## Keyword Grouping Design
+## Tags
 
 ### How It Works
 
@@ -369,44 +286,12 @@ for is no place to destroy data. A non-empty table is left alone and unread.
 
 ## Flask Application Factory
 
-`webapp/app.py` exports `create_app(db_path: str) -> Flask`. The factory pattern enables clean test setup.
+`webapp/app.py` exports `create_app(db_path, host="localhost")`. It runs `init_webapp_tables`, opens one
+connection per request in `g.db` (foreign keys on, `regexp` registered) and closes it at the end.
+`refuse_other_websites` is registered before the connection is opened. Context processors give every
+template the header's counts, the Watch Later IDs and the Tag names.
 
-```python
-def create_app(db_path: str) -> Flask:
-    app = Flask(__name__)
-    app.config['DATABASE'] = db_path
-
-    @app.before_request
-    def open_db():
-        g.db = sqlite3.connect(app.config['DATABASE'])
-        g.db.row_factory = sqlite3.Row
-
-    @app.teardown_appcontext
-    def close_db(exc):
-        db = g.pop('db', None)
-        if db is not None:
-            db.close()
-
-    from . import routes
-    app.register_blueprint(routes.bp)
-
-    @app.context_processor
-    def inject_stats():
-        # Makes stats available in all templates (used by base.html header)
-        db = g.get("db")
-        if db is None:
-            return {}
-        return {"stats": get_stats(db)}
-
-    from .filters import format_view_count, format_date, format_duration
-    app.jinja_env.filters['view_count'] = format_view_count  # compact: 1.5K, 7.65M
-    app.jinja_env.filters['date'] = format_date              # compact time-ago: 5d, 2mo, 3yr
-    app.jinja_env.filters['duration'] = format_duration
-
-    return app
-```
-
-`get_stats` is no longer called in `routes.py` — the context processor handles it globally. The header in `base.html` shows `N videos · N channels` (error count excluded; the channels are the bookmarked, unarchived ones); the toolbar no longer has a summary line.
+The header in `base.html` shows `N videos · N channels` (error count excluded; the channels are the bookmarked, unarchived ones); the toolbar no longer has a summary line.
 
 `sqlite3.Row` as the row factory lets templates access columns by name without converting to dicts.
 
@@ -425,9 +310,15 @@ Routes are defined in `webapp/routes.py` (blueprint `bp`, below) and `webapp/tag
 | POST | `/videos/<id>/favorite` | Toggles `videos.is_favorite` via `set_favorite`; 404 if video not found; returns `{"is_favorite": bool}` |
 | POST | `/videos/<id>/rediscover-shelf/remove` | Removes from the active shelf only — does not touch `personal_view_count`/`date_last_viewed`; 404 if video not found; returns 204 |
 | POST | `/videos/<id>/hide` | Soft-delete: set `is_hidden = 1`; 404 if video not found; returns 204 (used by right-click JS and extension) |
-| POST | `/videos/<id>/unhide` | Restore hidden video; 404 if video not found; redirects to `/hidden` |
-| POST | `/videos/<id>/delete` | Hard delete; `video_tags` rows cascade; 404 if video not found; redirects to `/hidden` |
+| POST | `/videos/<id>/unhide` | Restore an archived video; redirects to `/hidden`, or 204 for the extension |
+| POST | `/videos/<id>/delete` | Hard delete; `video_tags` rows cascade; answers as `unhide` does |
 | GET | `/hidden` | Hidden videos management page — Restore and Delete permanently per card |
+| POST | `/rediscover-shelf/refresh` | A new Rediscover shelf |
+| GET | `/install` | The bookmarklet |
+| POST | `/api/add` | CORS. `{url}` → fetches and saves a video |
+| POST | `/api/status/batch` | CORS. `{ids}`, at most 50 → `{id: exists\|hidden\|not_found}` |
+| POST | `/api/favorite/{add,remove,status}` | CORS. `{url}`; `status` → `{is_favorite: bool}` |
+| GET | `/channels…`, `/api/channel/…` | See "Channels" |
 | GET | `/api/status` | CORS. `?url=<yt_url>` → `{status: not_found\|exists\|hidden, video_id, title}` |
 | POST | `/api/hide` | CORS. `{url}` → hides by URL → `{status: "hidden", title}` |
 | GET | `/watch-later` | Watch Later queue page, ordered by `position` |
@@ -563,7 +454,7 @@ The route returns `_video_container.html` (partial) when the `HX-Request` header
 
 The sort select uses human-readable labels (no underscores): Date Added, Title, YouTube Views, Times Watched, Last Viewed, Date Published. Values sent to the server remain the raw column names understood by `get_all_videos`.
 
-A canonical tag `<select name="tag">` is rendered between the channel dropdown and the sort-by dropdown, but only when at least one canonical tag has at least one associated video. Options are populated from `get_canonical_tags_for_filter`. Selecting a tag filters via the existing `?tag=` query param and `_build_where` logic.
+A canonical tag `<select name="tag">` is rendered between the channel dropdown and the sort-by dropdown, but only when at least one canonical tag has at least one associated video. Options are populated from `get_canonical_tags_for_filter_grouped`. Selecting a tag filters via the existing `?tag=` query param and `_build_where` logic.
 
 Four quick-filter controls sit alongside the favorites checkbox, all wired into the same auto-submitting HTMX form and the `Filters` badge count (`active_filter_count`, the `VideoListFilters.active_count` property, passed to both `index.html` and `_video_container.html` so the two templates share one definition of "a filter is active" — channel, tag, non-default sort/direction, group, favorites, watch status, duration, added-within, or fetch status; search does not count).
 
@@ -677,11 +568,14 @@ Cards on `/watch-later` carry `draggable="true"` (set only for `context="watch_l
 
 | File | Purpose |
 |---|---|
-| `base.html` | Shared layout, nav (includes video/channel count; shows "Hidden (N)" link when hidden_count > 0) |
+| `base.html` | Shared layout, nav (includes video/channel count; shows an "Archived" link when anything is) |
 | `index.html` | Filter toolbar + Rediscover shelf + `{% include %}` of `_video_container.html` + `#video-card-menu` right-click context menu |
 | `_video_container.html` | Swapped by HTMX; defines `#video-container` and renders flat grid or grouped sections, plus the `#rediscover-filter-state` OOB marker |
 | `_video_card.html` | Single card; carries `data-video-id` for right-click hide |
-| `hidden.html` | Hidden videos management page |
+| `hidden.html` | Archived videos: Restore and Delete permanently |
+| `channels.html`, `channels-archived.html` | The Channels page and its archive; `_channel_card.html` is every channel's card |
+| `tags.html` | Shell of the tag page; `tags.js` draws it |
+| `watch-later.html`, `install.html` | The queue; the bookmarklet |
 
 ### Accessibility and Usability Notes
 
@@ -693,32 +587,7 @@ Cards on `/watch-later` carry `draggable="true"` (set only for `context="watch_l
 
 ## CLI / Startup Interface
 
-File: `crawler/cli.py`
-
-### Main Crawler Command
-
-```
-Usage: python -m crawler.cli [OPTIONS]
-
-Options:
-  --bookmarks FILE                 Firefox bookmarks JSON file [required]
-  --db FILE                        Path to the Airchivist SQLite database [required]
-  --delay SECONDS                  Delay between yt-dlp fetches (default: 1)
-  --force-refresh                  Re-fetch videos and channels even if already in DB
-  --backfill-channels              Fetch the details of bookmarked channels that are missing some
-  -h, --help                       Show this message and exit
-
-Exit codes:
-  0   Clean shutdown
-  1   Bookmarks file not found
-  2   Database file not found
-```
-
-The crawler now processes bookmarks in two phases:
-1. **Video loop**: iterates bookmarks, fetches metadata for YouTube videos, updates the name and handle of a video's channel if it is bookmarked, and never adds one
-2. **Channel loop** (new): iterates all unique bookmarks with `youtube_channel_url` property, fetches full channel metadata via `fetch_channel_metadata()`, upserts full channel records (idempotent — skips channels with non-null description unless `--force-refresh` is set)
-
-`--backfill-channels` is separate: it re-fetches bookmarked channels whose description or picture is missing, one yt-dlp call each.
+The crawler's commands are in `docs/architecture/crawler.md`.
 
 ### Web Server Command
 
@@ -740,7 +609,7 @@ Options:
 Exit codes:
   0   Clean shutdown
   1   Database file not found
-  2   Port already in use
+  2   Options that don't go together
 ```
 
 Example invocations:
@@ -749,14 +618,6 @@ Example invocations:
 python -m webapp.cli --db ~/airchivist.db
 python -m webapp.cli --db ~/airchivist.db --port 8080 --debug
 ```
-
-`main()` flow:
-1. Parse args.
-2. Check `--db` path exists; exit 1 with message if not.
-3. Call `init_webapp_tables(db_path)` to create any missing webapp tables and apply column migrations.
-4. Call `create_app(db_path)`.
-5. Print `Airchivist running at http://<host>:<port>`.
-6. Call `app.run(host, port, debug)`.
 
 ### Demo Data
 
@@ -775,477 +636,15 @@ the first seed skips straight to starting the server). `demo.db` is explicitly g
 
 ---
 
-## Implementation Phases
-
-### Phase 0: Project Scaffolding
-
-**Goal:** Flask application skeleton with working test client.
-
-Steps:
-1. Add `flask` to `requirements.txt`; vendor `htmx.min.js` into `static/`.
-2. Create all `__init__.py` files and empty module stubs.
-3. Create `base.html` with minimal HTML5 shell loading `htmx.min.js`.
-4. Create `conftest.py` with `db_conn` and `client` fixtures (see below).
-
-Verify: `pytest tests/webapp/` collects zero tests and the fixtures do not raise.
-
----
-
-### Phase 1: Database Layer
-
-**Goal:** Implement and test all `db.py` functions in isolation, including `record_visit`.
-
-#### TDD Step 1.1 — Write failing tests
-
-File: `tests/webapp/test_db.py`
-
-The `db_conn` fixture provides an in-memory `sqlite3.Connection` pre-populated with 5 video rows across 3 channels and 2 tags.
-
-Tests to write:
-
-```
-test_get_all_videos_returns_all_rows
-test_get_all_videos_sorts_by_date_added_desc_by_default
-test_get_all_videos_sort_by_personal_view_count_asc
-test_get_all_videos_sort_by_yt_view_count_desc
-test_get_all_videos_sort_by_title_asc
-test_get_all_videos_filters_by_channel
-test_get_all_videos_filters_by_tag
-test_get_all_videos_filters_by_search_term_in_title
-test_get_all_videos_filters_by_search_term_in_description
-test_get_all_videos_invalid_sort_by_raises_value_error
-test_get_all_videos_invalid_sort_dir_raises_value_error
-test_get_video_by_id_returns_correct_row
-test_get_video_by_id_returns_none_for_missing
-test_get_all_tags_returns_with_video_count
-test_get_stats_returns_correct_totals
-test_record_visit_increments_personal_view_count
-test_record_visit_updates_date_last_viewed
-test_record_visit_called_twice_increments_to_two
-test_record_visit_unknown_video_id_does_nothing
-test_init_webapp_tables_creates_tag_keywords_table
-test_init_webapp_tables_is_idempotent
-```
-
-Run `pytest tests/webapp/test_db.py` — fails with `ImportError`.
-
-#### TDD Step 1.2 — Implement
-
-File: `webapp/db.py`
-
-Key decisions:
-- `ALLOWED_SORT_COLUMNS` includes `personal_view_count` and `yt_view_count` (not a generic `view_count`).
-- `search` filter: `LIKE '%' || ? || '%'` on both `title` and `description` joined with `OR`.
-- `get_stats` returns `{'total_videos': N, 'total_channels': N, 'fetch_errors': N, 'pending': N}`.
-- `record_visit(conn, video_id)`: single `UPDATE` statement; uses `datetime.utcnow().isoformat()` for `date_last_viewed`.
-- `init_webapp_tables(db_path)` opens its own short-lived connection, creates `tag_keywords` with `CREATE TABLE IF NOT EXISTS`.
-
-Run `pytest tests/webapp/test_db.py` — all pass.
-
----
-
-### Phase 2: Keyword Matcher
-
-**Goal:** Implement and test keyword-based video grouping.
-
-#### TDD Step 2.1 — Write failing tests
-
-File: `tests/webapp/test_keyword_matcher.py`
-
-Tests to write:
-
-```
-test_find_matching_tags_returns_matching_tag_names
-test_find_matching_tags_case_insensitive
-test_find_matching_tags_matches_in_description
-test_find_matching_tags_matches_in_title
-test_find_matching_tags_returns_empty_for_no_match
-test_find_matching_tags_returns_multiple_matching_tags
-test_find_matching_tags_word_boundary_no_partial_match   # "guitar" must not match "aguitar"
-test_group_videos_by_tags_produces_correct_structure
-test_group_videos_by_tags_includes_untagged_group
-test_group_videos_by_tags_video_appears_in_multiple_groups
-```
-
-Run `pytest tests/webapp/test_keyword_matcher.py` — fails with `ImportError`.
-
-#### TDD Step 2.2 — Implement
-
-File: `webapp/keyword_matcher.py`
-
-```python
-import re
-
-def find_matching_tags(video: dict, tags_with_keywords: list[dict]) -> list[str]:
-    text = f"{video.get('title', '')} {video.get('description', '')}".lower()
-    matched = []
-    for tag in tags_with_keywords:
-        for kw in tag['keywords']:
-            if re.search(r'\b' + re.escape(kw.lower()) + r'\b', text):
-                matched.append(tag['name'])
-                break
-    return matched
-
-
-def group_videos_by_tags(videos: list[dict],
-                         tags_with_keywords: list[dict]) -> dict[str, list[dict]]:
-    groups: dict[str, list[dict]] = {t['name']: [] for t in tags_with_keywords}
-    groups['Untagged'] = []
-    for video in videos:
-        matching = find_matching_tags(video, tags_with_keywords)
-        if matching:
-            for tag_name in matching:
-                groups[tag_name].append(video)
-        else:
-            groups['Untagged'].append(video)
-    return groups
-```
-
-Run `pytest tests/webapp/test_keyword_matcher.py` — all pass.
-
----
-
-### Phase 3: Jinja2 Template Filters
-
-**Goal:** Format numbers and dates cleanly without logic in templates.
-
-#### TDD Step 3.1 — Write failing tests
-
-File: `tests/webapp/test_filters.py`
-
-Tests to write:
-
-```
-test_format_view_count_thousands_separator
-test_format_view_count_millions_suffix          # 1234567 -> "1.2M"
-test_format_view_count_none_returns_dash
-test_format_date_iso_to_human_readable          # "2024-01-15" -> "Jan 15, 2024"
-test_format_date_none_returns_dash
-test_format_date_invalid_returns_raw_string
-test_format_duration_seconds_to_mm_ss
-test_format_duration_hours_to_hh_mm_ss
-test_format_duration_none_returns_dash
-```
-
-Run `pytest tests/webapp/test_filters.py` — fails with `ImportError`.
-
-#### TDD Step 3.2 — Implement
-
-File: `webapp/filters.py`
-
-```python
-from datetime import datetime
-
-def format_view_count(value):
-    if value is None:
-        return '—'
-    if value >= 1_000_000:
-        return f'{value / 1_000_000:.1f}M'
-    if value >= 1_000:
-        return f'{value:,}'
-    return str(value)
-
-def format_date(value):
-    if value is None:
-        return '—'
-    try:
-        return datetime.strptime(str(value)[:10], '%Y-%m-%d').strftime('%b %d, %Y')
-    except ValueError:
-        return str(value)
-
-def format_duration(seconds):
-    if seconds is None:
-        return '—'
-    h, rem = divmod(int(seconds), 3600)
-    m, s = divmod(rem, 60)
-    if h:
-        return f'{h}:{m:02d}:{s:02d}'
-    return f'{m}:{s:02d}'
-```
-
-Run `pytest tests/webapp/test_filters.py` — all pass.
-
----
-
-### Phase 4: Flask Routes
-
-**Goal:** Implement all HTTP routes including the visit-tracking redirect.
-
-#### TDD Step 4.1 — Write failing tests
-
-File: `tests/webapp/test_routes.py`
-
-Tests to write:
-
-```
-test_index_returns_200
-test_index_renders_video_rows
-test_index_sort_by_personal_view_count_asc
-test_index_sort_by_yt_view_count_desc
-test_index_sort_by_invalid_column_returns_400
-test_index_filter_by_channel
-test_index_filter_by_tag
-test_index_search_filters_results
-test_index_htmx_request_returns_partial_not_full_page
-test_visit_redirects_to_youtube_url
-test_visit_increments_personal_view_count
-test_visit_updates_date_last_viewed
-test_visit_second_click_increments_to_two
-test_visit_unknown_video_id_returns_404
-test_group_channel_returns_200
-test_group_channel_groups_videos_correctly
-test_group_keywords_returns_200
-test_group_keywords_groups_by_tag
-test_group_keywords_includes_untagged
-test_tags_page_returns_200
-test_create_tag_redirects_to_tags_page
-test_create_tag_with_keywords_persists
-test_delete_tag_removes_tag
-test_add_video_tag_creates_association
-test_remove_video_tag_removes_association
-test_stats_endpoint_returns_json
-test_missing_db_returns_500_with_message
-```
-
-For the HTMX partial test: send `HX-Request: true` header and assert the response body does NOT contain `<html>`.
-
-For the visit tests: call `GET /visit/<video_id>`, assert 302 with `Location` pointing to the YouTube URL, then query the DB directly to assert `personal_view_count == 1` and `date_last_viewed` is set.
-
-Run `pytest tests/webapp/test_routes.py` — fails.
-
-#### TDD Step 4.2 — Implement
-
-File: `webapp/routes.py`
-
-Key decisions:
-- `GET /visit/<video_id>`: looks up the video by ID; returns 404 if not found; calls `record_visit(g.db, video_id)`; returns `redirect(video['url'])` with `code=302`.
-- `GET /` and `GET /videos` share query logic. `GET /videos` checks `request.headers.get('HX-Request')` and returns only the table/grid partial.
-- Sort validation: `sort_by` not in `ALLOWED_SORT_COLUMNS` → return 400.
-- Tag creation: receives `name` and `keywords` form fields; calls `db.create_tag()` and `db.set_tag_keywords()`; redirects to `/tags`.
-- Tag deletion uses HTMX `hx-delete` with `hx-confirm` (HTML forms only support GET/POST).
-
-Run `pytest tests/webapp/test_routes.py` — all pass.
-
----
-
-### Phase 5: HTML Templates
-
-**Goal:** Create all Jinja2 templates. Route tests verify string content; templates are also manually verified in the browser.
-
-#### `base.html`
-
-- Standard HTML5 boilerplate
-- `<head>`: charset, viewport, `style.css`, HTMX `<script>`
-- `<body>`: top nav linking Home, Group by Channel, Group by Keywords, Manage Tags
-- `{% block content %}{% endblock %}`
-
-#### `index.html`
-
-- Extends `base.html`
-- Filter bar: search input with HTMX debounce, channel select, tag select, view-toggle buttons
-- `<div id="video-container">`: contains `_video_row.html` loop (table) or `_video_grid.html` loop (cards)
-- Column headers: `<a href="/?sort_by=personal_view_count&sort_dir=desc">Times Watched ↓</a>` pattern; active sort column highlighted
-
-#### `_video_row.html`
-
-Single `<tr>`. Both the thumbnail and the title link to `/visit/{{ video.video_id }}`:
-
-```html
-<td>
-  <a href="/visit/{{ video.video_id }}">
-    <img src="{{ video.thumbnail_url }}" alt="{{ video.title }}"
-         loading="lazy" width="120" onerror="this.style.display='none'">
-  </a>
-</td>
-<td>
-  <a href="/visit/{{ video.video_id }}">{{ video.title }}</a>
-</td>
-<td>{{ video.personal_view_count | view_count }}</td>
-<td>{{ video.yt_view_count | view_count }}</td>
-<td>{{ video.date_added | date }}</td>
-<td>{{ video.date_last_viewed | date }}</td>
-```
-
-#### `_video_grid.html`
-
-Responsive grid of `<article class="video-card">`. Thumbnail and title both link to `/visit/{{ video.video_id }}`. Shows times watched, YT views, and date added.
-
-#### `style.css`
-
-CSS custom properties for colors, spacing, font sizes. Key sections:
-
-- `:root` variables
-- Reset/base styles
-- `.video-table`
-- `.video-grid` with `grid-template-columns: repeat(auto-fill, minmax(280px, 1fr))`
-- `.video-card`
-- `.tag-pill` (colored badge)
-- `.sort-active` (underline + arrow on active column header)
-- `.htmx-indicator` spinner
-- Responsive breakpoint at 768px
-
----
-
-### Phase 6: CLI Entry Point
-
-**Goal:** Wire the Flask app factory to `argparse` for startup.
-
-#### TDD Step 6.1 — Write failing tests
-
-File: `tests/webapp/test_cli.py`
-
-Tests to write:
-
-```
-test_cli_exits_1_when_db_not_found
-test_cli_creates_flask_app
-test_cli_passes_db_path_to_app_config
-```
-
-For the last two: mock `app.run` so the test doesn't start a real server.
-
-Run `pytest tests/webapp/test_cli.py` — fails.
-
-#### TDD Step 6.2 — Implement
-
-File: `webapp/cli.py`
-
-```python
-def main():
-    parser = argparse.ArgumentParser(description='Airchivist Web Interface')
-    parser.add_argument('--db', required=True, type=Path)
-    parser.add_argument('--host', default='127.0.0.1')
-    parser.add_argument('--port', type=int, default=5000)
-    parser.add_argument('--debug', action='store_true')
-    parser.add_argument('--normalize-tags', action='store_true',
-                        help='Lowercase tag names, merging case duplicates, and exit')
-    args = parser.parse_args()
-
-    if not args.db.exists():
-        print(f"Error: database not found: {args.db}", file=sys.stderr)
-        sys.exit(1)
-
-    if args.normalize_tags:
-        merged, renamed = collapse_case_variants(open_conn(str(args.db)))
-        print(f"Merged {merged} duplicate tags and lowercased {renamed} names.")
-        return
-
-    app = create_app(str(args.db))
-    app.run(host=args.host, port=args.port, debug=args.debug)
-```
-
-Run `pytest tests/webapp/test_cli.py` — all pass.
-
----
-
-### Phase 7: Integration and Browser Testing
-
-**Goal:** End-to-end verification against a real database generated by the crawler.
-
-Steps:
-1. Run the crawler against a small sample bookmarks file to produce a populated `test.db`.
-2. Start the web app: `python -m webapp.cli --db test.db --debug`.
-
-Manual verification checklist:
-- [ ] All videos appear on the main page with "Times Watched" starting at 0
-- [ ] Clicking a thumbnail redirects to YouTube and increments Times Watched to 1
-- [ ] Clicking the title redirects to YouTube and increments Times Watched to 2
-- [ ] Date Last Viewed updates to current date after each click
-- [ ] Sort by Times Watched asc and desc works correctly
-- [ ] Sort by YT Views asc and desc works correctly
-- [ ] Search filters update the list without full page reload (HTMX)
-- [ ] Channel dropdown filters correctly
-- [ ] Group by Channel shows correct accordion groupings
-- [ ] Create a tag with keywords "guitar, tutorial, lesson"
-- [ ] Group by Keywords shows matching videos under the tag
-- [ ] Videos with no matching tag appear in "Untagged"
-- [ ] Manually tag a video; association is persisted in the database
-- [ ] Delete a tag; it disappears from video associations
-- [ ] Thumbnails load lazily; broken thumbnails hide gracefully
-- [ ] Re-running the crawler does not reset Times Watched or Date Last Viewed
-
----
-
-## `conftest.py` Design
-
-The snippet below shows the *shape* of the fixture, not its current text: the real
-`tests/webapp/conftest.py` no longer carries a schema literal at all. It builds the
-base tables from `crawler.datastore._SCHEMA` and then calls `init_webapp_tables`,
-so the fixture and production can never disagree about the schema. It also exposes
-an `app` fixture that `client` is built from, so a test needing a request context
-does not construct its own app.
-
-```python
-import pytest
-import sqlite3
-from webapp.app import create_app
-
-SCHEMA_SQL = """
-    CREATE TABLE videos (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        video_id TEXT NOT NULL UNIQUE,
-        url TEXT NOT NULL,
-        title TEXT,
-        description TEXT,
-        channel_name TEXT,
-        channel_id TEXT,
-        yt_view_count INTEGER,
-        personal_view_count INTEGER NOT NULL DEFAULT 0,
-        duration_seconds INTEGER,
-        thumbnail_url TEXT,
-        date_added TEXT,
-        date_last_viewed TEXT,
-        date_published TEXT,
-        fetch_status TEXT DEFAULT 'pending',
-        fetch_error TEXT,
-        last_fetched_at TEXT
-    );
-    CREATE TABLE tags (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL UNIQUE
-    );
-    CREATE TABLE video_tags (
-        video_id_fk INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
-        tag_id_fk   INTEGER NOT NULL REFERENCES tags(id)   ON DELETE CASCADE,
-        PRIMARY KEY (video_id_fk, tag_id_fk)
-    );
-"""
-
-SEED_SQL = """
-    INSERT INTO videos (video_id, url, title, channel_name, yt_view_count,
-                        personal_view_count, date_added, fetch_status)
-    VALUES
-        ('aaaaaaaaaa1', 'https://youtube.com/watch?v=aaaaaaaaaa1', 'Guitar Lesson 1',
-         'GuitarChannel', 100000, 0, '2024-01-01', 'ok'),
-        ('aaaaaaaaaa2', 'https://youtube.com/watch?v=aaaaaaaaaa2', 'Thai Food Recipe',
-         'ThaiCooking', 200000, 3, '2024-02-01', 'ok'),
-        ('aaaaaaaaaa3', 'https://youtube.com/watch?v=aaaaaaaaaa3', 'Advanced Chords',
-         'GuitarChannel', 50000, 1, '2024-03-01', 'ok'),
-        ('aaaaaaaaaa4', 'https://youtube.com/watch?v=aaaaaaaaaa4', 'Pad Thai Tutorial',
-         'ThaiCooking', 300000, 0, '2024-04-01', 'ok'),
-        ('aaaaaaaaaa5', 'https://youtube.com/watch?v=aaaaaaaaaa5', 'Random Video',
-         'OtherChannel', 10000, 0, '2024-05-01', 'error');
-"""
-
-@pytest.fixture
-def db_conn():
-    conn = sqlite3.connect(':memory:')
-    conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA_SQL + SEED_SQL)
-    yield conn
-    conn.close()
-
-@pytest.fixture
-def client(tmp_path):
-    db_path = tmp_path / 'test.db'
-    conn = sqlite3.connect(str(db_path))
-    conn.executescript(SCHEMA_SQL + SEED_SQL)
-    conn.close()
-    app = create_app(str(db_path))
-    app.config['TESTING'] = True
-    with app.test_client() as c:
-        yield c
-```
+## Tests
+
+- `tests/webapp/conftest.py` holds no schema of its own. It builds the base tables from
+  `crawler.datastore._SCHEMA` and calls `init_webapp_tables`, so tests and the app can't disagree.
+- `client` is a browser on one of Airchivist's own pages: it sends a localhost `Origin`.
+- What every `/api/` route owes the extension (preflight, CORS headers, 400 for a wrong address, 404 for
+  an unknown video or channel) is tested once, over the live list of routes, in
+  `test_api.py::TestEveryApiRoute`. A new route is covered without writing anything.
+- `tests/conftest.py` fails any Python test that looks up a host name.
 
 ---
 
@@ -1254,11 +653,10 @@ def client(tmp_path):
 | Scenario | Handling |
 |---|---|
 | DB file not found at startup | `sys.exit(1)` with message to stderr |
-| DB file deleted while running | `sqlite3.OperationalError` caught; 500 response with `error.html` |
-| Invalid sort column in query param | `ValueError` from `db.get_all_videos`; route returns 400 |
-| Invalid sort direction | Same as above |
-| `/visit/<video_id>` for unknown ID | `get_video_by_id` returns `None`; route returns 404 |
-| Video with no thumbnail | `onerror="this.style.display='none'"` on `<img>`; CSS placeholder via `background-color` |
-| Empty database | Index renders zero-row table with "No bookmarks found. Run the crawler first." |
-| Duplicate tag name on creation | `sqlite3.IntegrityError`; route returns 409 with HTMX-swappable error message |
-| Port already in use | `OSError` from `app.run()` propagates; Python prints OS error; non-zero exit |
+| Invalid sort column, duration, date range or availability | `ValueError` from the DB layer; 400 |
+| Unknown video or channel | 404, before anything is written |
+| Page number that isn't a number, or is absurdly large | Treated as 1, or an empty list; never a 500 |
+| Tag action that can't be done | `TagActionError`; 409 with a message for the user |
+| AI unavailable or its answer unusable | `LLMError`; 502 with fixed wording |
+| Video with no thumbnail | A placeholder |
+| Nothing to list | "No videos found." |

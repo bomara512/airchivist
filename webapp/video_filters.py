@@ -81,7 +81,7 @@ class VideoListFilters:
         """How many filters differ from their default — the `Filters N` badge.
 
         Search deliberately does not count: it lives outside the collapsible
-        filter panel the badge describes. See plan-webapp.md.
+        filter panel the badge describes. See docs/architecture/webapp.md.
         """
         return sum((
             self.channel is not None,

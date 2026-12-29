@@ -15,5 +15,6 @@ approved*.json
 bookmarks*.html*
 .superpowers/
 node_modules/
+coverage/
 refresh*.log
 backfill-handles*.log

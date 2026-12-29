@@ -1,26 +1,25 @@
 # Airchivist — Claude Code Instructions
 
-## Living architecture docs stay in the project root
+## Reference docs are edited in place; records are not
 
-`plan-webapp.md`, `plan-crawler.md`, and `plan-extension.md` are living
-architecture references, not historical plans — they describe the
-*current* state of each subsystem and get updated in place as the code
-changes (see "Always update the plans" below). They stay in the project
-root, versioned with the code, not in `~/.claude/`.
+- **Reference docs** say how the app works today: `docs/architecture/webapp.md`, `crawler.md` and
+  `extension.md`. When one is wrong about today, fix it in place. (Until 2026-12-28 they were
+  `plan-webapp.md` and so on, in the project root; older records use those names.)
+- **Records** say what was decided at the time: dated specs and plans in `docs/superpowers/`, decisions
+  in `docs/adr/`, and past `CHANGELOG.md` entries. Don't rewrite them when things change. Write a new
+  one, and at most add a "replaced by" line to the old one. Removing personal content is the exception.
 
-One-time, feature-specific design/implementation work does not go here —
-it follows the superpowers brainstorming → spec → plan flow (see "Invoke
-superpowers skills before implementing" below), landing in
-`docs/superpowers/specs/` and `docs/superpowers/plans/` as dated
-documents. Older feature-specific `plan-*.md` files that predated this
-convention were relocated there on 2026-08-18 for consistency (e.g.
-`docs/superpowers/specs/2026-06-14-rediscover-shelf-design.md`).
+Feature design and implementation work goes in dated records, through the superpowers
+brainstorming → spec → plan flow (see "Invoke superpowers skills before implementing" below).
+`plan-production.md` is a plan for something not built yet.
 
-## Always update the plans
+## Always update the architecture docs
 
-Whenever you make an implementation change, update `plan-webapp.md` and/or
-`plan-crawler.md` in the same response — without being asked.
+Whenever you make an implementation change, update the matching file in
+`docs/architecture/` in the same response — without being asked.
 
+- Describe what exists and why. Don't list tests to write, build steps, or copies of code and
+  signatures: about 1,000 lines of those, for modules long deleted, were removed on 2026-12-28.
 - Reflect current behavior, not just the delta. Edit or remove outdated
   content rather than appending corrections.
 - Document explicit decisions *not* to implement something when the reasoning
@@ -219,14 +218,22 @@ headers dict, and never a hand-rolled OPTIONS branch.
 
 ## Always write tests alongside new server code
 
-Whenever you add or change a public function in `webapp/db.py` or a route in
+Whenever you add or change a public function in `webapp/db/` or a route in
 `webapp/routes.py`, write or update tests for it in the same response — without
 being asked.
 
 - New DB function → test in `tests/webapp/test_db.py`
 - New route → test in `tests/webapp/test_routes.py`
-- Tests must cover the happy path, at least one error/edge case, and (for API
-  routes) the CORS header and OPTIONS preflight.
+- Tests must cover the happy path and at least one error/edge case. Don't repeat an API
+  route's preflight, CORS headers, 400 or 404: `test_api.py::TestEveryApiRoute` checks those
+  for every `/api/` route, including new ones.
+- Check what the code did, not only that it answered. On 2026-12-28 a review found
+  `test_increments_view_count` asserting only that a page loaded, and "mark watched" could
+  stop recording visits with every test passing. The tell: break the line under test, and if
+  nothing fails, the test isn't testing it.
+- Fake both yt-dlp fetches (`fetch_metadata` and `fetch_channel_metadata`). Nine crawler tests
+  faked only the first and contacted YouTube on every run until 2026-12-28.
+  `tests/conftest.py` now fails any test that looks up a host name; don't work around it.
 - Run `python -m pytest -q` at the end and confirm all tests pass before
   finishing the response.
 
@@ -294,7 +301,7 @@ enforces it. Don't infer it from a column's name or from what the docs say.
   "bookmarked channels only", reusing the channel page's lookup. That lookup matched
   any channel by its `channel/UC…` URL, bookmarked or not, so the rule was false on
   both pages. It was caught the same day while tracing an unrelated bug, after the
-  spec, `plan-extension.md` and the changelog had all asserted it.
+  spec, `docs/architecture/extension.md` and the changelog had all asserted it.
 
 ## Don't run a side effect in parallel with the call that decides whether it should happen
 
@@ -427,7 +434,7 @@ copy, comments, and docs. Write "favorite," "color," "behavior,"
 
 - This applies to everything: DB columns, function/route names, CSS
   classes, template strings, JS, and prose in `CLAUDE.md`, `TODO.md`,
-  `plan-*.md`, and `docs/feature-sheet.html`.
+  `docs/architecture/`, and `docs/feature-sheet.html`.
 - Exception: `CHANGELOG.md` and everything under `docs/superpowers/`
   (specs and plans) are historical records. A past entry that used
   British spelling when it was written stays as-is — do not "fix" old

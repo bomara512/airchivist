@@ -79,8 +79,8 @@ class TestRunRefresh:
 
         with Datastore(tmp_path / "t.db") as ds:
             _seed(ds, "aaaaaaaaaa1")
-            ds.set_fetch_status("aaaaaaaaaa1", FetchStatus.PRIVATE, "Private video")
-            ds._conn.execute("UPDATE videos SET last_fetched_at = '2020-01-01T00:00:00+00:00'")
+            ds._conn.execute("UPDATE videos SET fetch_status = 'private', fetch_error = 'Private video', "
+                             "last_fetched_at = '2020-01-01T00:00:00+00:00'")
             ds._conn.commit()
 
             run_refresh(ds, limit=10, delay=0, fetch=fake_fetch)

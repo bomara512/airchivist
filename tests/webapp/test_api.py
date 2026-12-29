@@ -29,33 +29,46 @@ class TestDecoratorOrderIsEnforced:
         assert callable(video_api_route(view))
 
 
-class TestEveryApiRouteCarriesCors:
-    """Defense in depth for the same failure: whatever decorator a route uses,
-    an error response and an OPTIONS preflight must both carry CORS headers.
-    Parametrized over the live url_map so a route added later is covered too."""
+class TestEveryApiRoute:
+    """What every /api/ route owes the extension, read from the live url_map so that a route
+    added later is covered too. Don't repeat these per route in test_routes.py."""
 
-    def _api_rules(self, app, method):
-        return sorted(
-            r.rule for r in app.url_map.iter_rules()
-            if r.rule.startswith("/api/") and method in r.methods
-        )
+    NO_ADDRESS = {"/api/status/batch"}  # takes `ids`
+    CREATES = {"/api/add", "/api/channel/add"}  # an unknown address is the point
 
-    def test_options_preflight_is_204_with_cors_everywhere(self, client):
-        rules = self._api_rules(client.application, "OPTIONS")
-        assert len(rules) >= 12, f"expected all /api/* routes, found {rules}"
-        for rule in rules:
-            resp = client.open(rule, method="OPTIONS")
-            assert resp.status_code == 204, f"{rule} preflight returned {resp.status_code}"
+    def _rules(self, client, method="POST"):
+        rules = {r.rule for r in client.application.url_map.iter_rules()
+                 if r.rule.startswith("/api/") and method in r.methods}
+        assert rules
+        return sorted(rules)
+
+    def _refuses(self, resp, status, rule):
+        assert (rule, resp.status_code, resp.json["status"]) == (rule, status, "error")
+        assert "Access-Control-Allow-Origin" in resp.headers, f"{rule} lost CORS on {status}"
+
+    def test_preflight(self, client):
+        for rule in self._rules(client, "OPTIONS"):
+            resp = client.options(rule)
+            assert (rule, resp.status_code) == (rule, 204)
             assert "Access-Control-Allow-Origin" in resp.headers, f"{rule} preflight lost CORS"
 
-    def test_bad_url_error_response_carries_cors_everywhere(self, client):
-        # /api/status/batch takes `ids`, not `url`, so a bad url is a 200 with
-        # empty results there — still must carry CORS, which is what we assert.
-        rules = self._api_rules(client.application, "POST")
-        assert rules, "expected at least one POST /api/* route"
-        for rule in rules:
-            resp = client.post(rule, json={"url": "https://example.com"})
-            assert "Access-Control-Allow-Origin" in resp.headers, f"{rule} lost CORS on error"
+    def test_an_address_that_isnt_youtube_is_a_400(self, client):
+        url = "https://example.com/foo"
+        for rule in set(self._rules(client)) - self.NO_ADDRESS:
+            self._refuses(client.post(rule, json={"url": url}), 400, rule)
+        for rule in self._rules(client, "GET"):
+            self._refuses(client.get(rule, query_string={"url": url}), 400, rule)
+
+    def test_an_unknown_video_or_channel_is_a_404(self, client):
+        for rule in set(self._rules(client)) - self.NO_ADDRESS - self.CREATES:
+            path = "@nobody" if rule.startswith("/api/channel/") else "watch?v=XXXXXXXXXXX"
+            self._refuses(client.post(rule, json={"url": f"https://www.youtube.com/{path}"}), 404, rule)
+
+    @pytest.mark.parametrize("path", ["/api/status?url=https://www.youtube.com/watch?v=aaaaaaaaaa1",
+                                      "/api/channel/status?url=https://www.youtube.com/@nobody"])
+    def test_a_good_answer_carries_cors(self, client, path):
+        resp = client.get(path)
+        assert resp.status_code == 200 and "Access-Control-Allow-Origin" in resp.headers
 
 
 class TestApiStatusEnum:
@@ -81,10 +94,6 @@ class TestResolveVideoDecorator:
         resp = client.post("/api/favorite/add", json={"url": None})
         assert resp.status_code == 400
         assert resp.get_json()["status"] == "error"
-
-    def test_cors_header_on_400(self, client):
-        resp = client.post("/api/favorite/add", json={"url": "https://example.com"})
-        assert "Access-Control-Allow-Origin" in resp.headers
 
 
 class TestToolingPinsAgree:

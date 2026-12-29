@@ -2,13 +2,15 @@
 
 ## High priority
 
+- [ ] Back up the library with one command — it is gitignored, so `airchivist.db` is the only copy
+
 - ~~Watch Later queue — ordered list of videos to watch next, browse on dedicated page, add from main list or rediscover shelf~~
 - ~~"Watched" toggle — mark a video as fully watched without clicking through to YouTube~~
 - ~~"Unwatched only" filter (is_watched = 0)~~
 - ~~Sort by unwatched first~~
 - ~~Date range filter (e.g. added in the last 30 days)~~
 - ~~Duration filter (short < 5 min, medium, long > 20 min)~~
-- ~~Auto-schedule the crawler (launchd / cron)~~ — decided against on 2026-12-09: the refresh is a manual command (see `plan-crawler.md`, "Running it: manual only, by decision")
+- ~~Auto-schedule the crawler (launchd / cron)~~ — decided against on 2026-12-09: the refresh is a manual command (see `docs/architecture/crawler.md`, "Running it: manual only, by decision")
 - ~~Way to refresh YouTube metadata (e.g. view count) for existing videos~~
 
 ## Discovery
@@ -71,7 +73,13 @@ Items identified in the 2026-06-07 architectural review. Completed items are str
 ### Medium (next)
 
 - ~~Add JS test framework (Jest) for the browser extension — done 2026-09-25: `background.js` and `content.js` made requireable with the same `typeof module` guard `popup.js` used, then covered; `popup.js`'s remaining seven public functions covered too. 26 → 123 tests, ~97% of lines in `extension/`. The only uncovered lines are the three extension-runtime branches `require` cannot reach.~~
-- [ ] Decide `--api-key`'s fate — the flag is parsed on the top-level and `ingest` parsers and then ignored: nothing under `crawler/` reads `args.api_key`, and the `fetch_metadata_batch` the docs describe does not exist. Marked NOT IMPLEMENTED in `--help`, `README.md` and `plan-crawler.md` on 2026-09-26 and dropped from the `refresh` subparser. Either build the YouTube Data API v3 batch path (up to 50 IDs per call, much faster than `yt-dlp`) or remove the flag outright; accepting an argument that does nothing is the worst of the three
+- ~~Decide `--api-key`'s fate~~ — removed 2026-12-28, with the two unused packages it was for; everything goes through `yt-dlp`
+- [ ] Run the tests on GitHub at each push — nothing runs them there today
+- [ ] Update Jest 29 → 30 — `npm audit` reports 9 vulnerabilities, all in the test tools
+- [ ] Test `tools/tag_categorizer.py` (about a quarter covered: `stats`, `noise`, `suggest` and `review` are not), or retire it now that the tag page does most of the same work
+- [ ] Ask twice before the popup deletes a video for good, as it does for a channel
+- [ ] Compare tag names in Python, not with SQLite's `LOWER()`, in the tag queries (see the case-folding rule in `CLAUDE.md`). Nothing in the library is affected today
+- [ ] Retake `demo-screenshots/` — they predate the new Channels page
 - [ ] Pick up genuinely new upstream tags on a refresh — deliberately out of scope of the 2026-09-26 fix that stopped `refresh_video` re-applying yt-tags (it was silently restoring tag links the user had removed). Since 2026-12-23 hand edits always win, so removed Tags would stay removed; what is left to decide is whether new YouTube tags should change a video's Tags at all. As first written: doing this properly needs a way to distinguish "YouTube added a tag since ingest" from "the user removed this tag on purpose", which is a new piece of state, not a flag
 - [ ] Highlight bookmarked channels' names on the sidebar's related-video cards, as the channel name under the title is on a video page (done 2026-12-10). Two open questions: (1) whether current sidebar cards carry a channel link or only show the name as text; matching on the name alone risks coloring the wrong channel when two share a name, and misses channels that renamed. (2) It needs a batch channel-status endpoint, like `/api/status/batch` for videos, rather than one request per card
 - ~~Re-run ingest to import the channel bookmarks that use a bare legacy address~~ — done 2026-12-10: 5 newly bookmarked; 6 were already bookmarked under another address (which exposed the overwrite fixed below); 1 had been bookmarked from the popup

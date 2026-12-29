@@ -26,9 +26,9 @@ SQLite is fine for a single user or a small private group (reads scale well, wri
 - Multiple users are writing concurrently (bookmarklet hits + crawler running simultaneously)
 - The video library grows past ~100k rows (unlikely for personal use)
 
-If migration is needed, PostgreSQL is the natural target. The query layer (`webapp/db.py`) uses raw SQL with `?` placeholders — switching to `%s` and a `psycopg2` connection is the main mechanical change.
+If migration is needed, PostgreSQL is the natural target. The query layer (`webapp/db/`) uses raw SQL with `?` placeholders — switching to `%s` and a `psycopg2` connection is the main mechanical change.
 
-**Decision**: Keep SQLite unless write contention becomes measurable. WAL mode (`PRAGMA journal_mode=WAL`) removes most single-node contention issues.
+**Decision**: Keep SQLite unless write contention becomes measurable. WAL mode, already on, removes most single-node contention issues.
 
 ---
 
@@ -102,7 +102,7 @@ Move from hardcoded values to environment variables / a config file:
 
 ## What Does NOT Need to Change
 
-- The core data model and query layer (`webapp/db.py`) — solid as-is for single-node use
+- The core data model and query layer (`webapp/db/`) — solid as-is for single-node use
 - The HTMX frontend — works fine in production; no build step needed
 - The bookmarklet — just update the hardcoded `localhost:8080` URL to the production hostname
 - The crawler logic — sound, just needs to be invokable as a service rather than a CLI batch job

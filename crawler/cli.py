@@ -31,14 +31,7 @@ def _default(value, *, sub: bool):
     return argparse.SUPPRESS if sub else value
 
 
-def _add_common_args(parser: argparse.ArgumentParser, *, sub: bool = False,
-                     api_key: bool = True) -> None:
-    if api_key:
-        # Accepted but NOT IMPLEMENTED: nothing under crawler/ reads args.api_key,
-        # and `fetch_metadata_batch` does not exist. Kept on the ingest paths only
-        # because it has been documented there for a long time.
-        parser.add_argument("--api-key", default=_default(None, sub=sub), metavar="KEY",
-                            help="YouTube Data API v3 key (NOT IMPLEMENTED — ignored)")
+def _add_common_args(parser: argparse.ArgumentParser, *, sub: bool = False) -> None:
     parser.add_argument("--delay", type=float, default=_default(1.5, sub=sub),
                         metavar="SECONDS",
                         help="Seconds between yt-dlp requests (default: 1.5)")
@@ -77,7 +70,7 @@ def _build_parser() -> argparse.ArgumentParser:
     refresh = subparsers.add_parser(
         "refresh", help="Re-fetch metadata for videos already in the database"
     )
-    _add_common_args(refresh, sub=True, api_key=False)
+    _add_common_args(refresh, sub=True)
     refresh.add_argument("--db", required=True, type=Path, metavar="FILE",
                         help="Path to the existing SQLite database")
     # No default of its own: the top-level `--limit` (ingest's, defaulting to None)
@@ -89,7 +82,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "backfill-handles",
         help="Fetch the @handle of every bookmarked channel that does not have one yet",
     )
-    _add_common_args(backfill, sub=True, api_key=False)
+    _add_common_args(backfill, sub=True)
     backfill.add_argument("--db", required=True, type=Path, metavar="FILE",
                           help="Path to the existing SQLite database")
     # As with refresh: the top-level `--limit` is the one that always lands on the

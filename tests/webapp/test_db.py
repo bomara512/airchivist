@@ -18,7 +18,6 @@ from webapp.db import (
     delete_alias,
     delete_channel,
     delete_tag,
-    get_all_tags,
     get_all_videos,
     get_bookmarked_channel,
     get_canonical_tags_for_filter_grouped,
@@ -351,18 +350,6 @@ class TestGetVideoChannelNames:
         assert None not in channels
 
 
-class TestGetAllTags:
-    def test_returns_tags_with_video_count(self, db_conn):
-        tags = get_all_tags(db_conn)
-        guitar = next(t for t in tags if t["name"] == "guitar")
-        assert guitar["video_count"] == 2
-
-    def test_returns_all_tags(self, db_conn):
-        tags = get_all_tags(db_conn)
-        names = {t["name"] for t in tags}
-        assert names == {"guitar", "thai food"}
-
-
 class TestGetTagsForVideo:
     def test_returns_tag_names(self, db_conn):
         tags = get_tags_for_video(db_conn, "aaaaaaaaaa1")
@@ -553,7 +540,6 @@ class TestDeleteTag:
         assert get_tags_for_video(db_conn, "aaaaaaaaaa1") == ["guitar"]
         for table in ("tag_aliases", "video_tag_edits", "tag_group_members"):
             assert db_conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
-
 
 
 class TestGetCanonicalTagsForVideo:
