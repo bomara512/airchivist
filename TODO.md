@@ -2,7 +2,7 @@
 
 ## High priority
 
-- [ ] Back up the library with one command — it is gitignored, so `airchivist.db` is the only copy
+- ~~Back up the library with one command~~ — `airchivist-web --backup` and `--restore`, 2026-12-28
 
 - ~~Watch Later queue — ordered list of videos to watch next, browse on dedicated page, add from main list or rediscover shelf~~
 - ~~"Watched" toggle — mark a video as fully watched without clicking through to YouTube~~

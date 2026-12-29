@@ -9,6 +9,7 @@ airchivist.db
 .claude/settings.local.json
 .claude/worktrees/
 airchivist*.db*
+backups/
 demo.db*
 proposals*.json
 approved*.json

@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import NoReturn
 
+from webapp import backup
 from webapp.app import create_app
 from webapp.db import collapse_case_variants, init_webapp_tables
 from webapp.db.tag_migration import (
@@ -64,6 +65,39 @@ def _review_tag_overlaps(db_path: str, dry_run: bool) -> None:
             print("\nStopped. The answers so far are saved.")
 
 
+def _backup(db_path: str, folder: str) -> None:
+    try:
+        path = backup.make_backup(db_path, folder or None)
+        saved = backup.inspect(path)
+    except (backup.BackupError, OSError) as exc:
+        _fail(str(exc))
+    print(f"Saved and checked: {path}\n{saved}, {path.stat().st_size / 1e6:.1f} MB")
+
+
+def _restore(db_path: str, source: str) -> None:
+    try:
+        saved = backup.check_restore(db_path, source)
+        print(f"Backup:  {source}\n         {saved}")
+        if Path(db_path).exists():
+            print(f"Library: {db_path}\n         It will be replaced. A copy is kept first.")
+        else:
+            print(f"Library: {db_path}\n         There is none here yet, so it will be created.")
+        try:
+            agreed = input("Restore this backup? [y/N] ").strip().lower() in ("y", "yes")
+        except (KeyboardInterrupt, EOFError):
+            print()
+            agreed = False
+        if not agreed:
+            print("Nothing was changed.")
+            return
+        kept = backup.restore(db_path, source)
+    except (backup.BackupError, OSError) as exc:
+        _fail(str(exc))
+    print("Restored. Reload any Airchivist pages you have open.")
+    if kept:
+        print(f"The library it replaced is in {kept}")
+
+
 def main(args=None):
     parser = argparse.ArgumentParser(description="Airchivist web server")
     parser.add_argument("--db", required=True, help="Path to SQLite database")
@@ -82,6 +116,13 @@ def main(args=None):
     parser.add_argument("--dry-run", action="store_true",
                         help="With --review-tag-overlaps: only list them")
 
+    copying = parser.add_mutually_exclusive_group()
+    copying.add_argument("--backup", nargs="?", const="", metavar="FOLDER",
+                         help="Save a dated, checked copy of the library and exit "
+                              "(default folder: backups, beside the library)")
+    copying.add_argument("--restore", metavar="FILE",
+                         help="Replace the library with a backup and exit. Asks first, and keeps a copy")
+
     parsed = parser.parse_args(args)
     if parsed.migrate_computed_tags and parsed.review_tag_overlaps:
         parser.error("run --migrate-computed-tags and --review-tag-overlaps one at a time")
@@ -90,9 +131,17 @@ def main(args=None):
     if parsed.dry_run and not parsed.review_tag_overlaps:
         parser.error("--dry-run only goes with --review-tag-overlaps")
 
+    if parsed.restore is not None:
+        _restore(parsed.db, parsed.restore)
+        return
+
     if not Path(parsed.db).exists():
         print(f"Error: database not found: {parsed.db}", file=sys.stderr)
         sys.exit(1)
+
+    if parsed.backup is not None:
+        _backup(parsed.db, parsed.backup)
+        return
 
     if parsed.normalize_tags:
         with closing(_open_for_maintenance(parsed.db)) as conn:

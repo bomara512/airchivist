@@ -161,9 +161,28 @@ open it; there is no sign-in. Opening it at localhost is simpler.
 
 The database runs in SQLite's WAL mode, so a background metadata refresh never
 blocks a page load. SQLite keeps two sidecar files next to it,
-`airchivist.db-wal` and `airchivist.db-shm`. A file-copy backup should include
-them, or run `sqlite3 airchivist.db 'PRAGMA wal_checkpoint(TRUNCATE);'` first so
-everything committed is inside the main file.
+`airchivist.db-wal` and `airchivist.db-shm`. Recent changes can be in those files, so
+use the commands below rather than copying `airchivist.db` yourself.
+
+## Backing up and restoring
+
+```bash
+airchivist-web --db airchivist.db --backup
+```
+
+This saves a dated copy in a `backups` folder beside the library and checks that it is good.
+Name a folder after `--backup` to put it elsewhere, such as another disk. Old backups are never
+deleted for you.
+
+To go back to one, use the file name that `--backup` printed:
+
+```bash
+airchivist-web --db airchivist.db --restore backups/airchivist-2026-01-31-090000.db
+```
+
+It says what the backup holds and asks before doing anything. The library being replaced is kept
+in `backups` too, so a restore can be undone the same way. Both commands work while the webapp is
+open; reload its pages after a restore. Don't restore while the crawler is running.
 
 ## Browser extension (optional)
 
@@ -178,7 +197,7 @@ everything committed is inside the main file.
 
 A video's tags used to be stored as copies and are now worked out from your tag rules.
 Convert an existing library once, right after updating and **before adding videos or
-changing any tag or rule**. Stop the webapp and back up the database first.
+changing any tag or rule**. Stop the webapp and back up the library first (see above).
 
 ```bash
 airchivist-web --db airchivist.db --migrate-computed-tags           # shows what it would do

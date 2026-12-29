@@ -37,6 +37,7 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 | `webapp/video_filters.py`, `webapp/pagination.py` | The main list's query-string state; page links |
 | `webapp/filters.py` | Jinja2 filters and user-facing label strings |
 | `webapp/llm_tagger.py` | The AI calls |
+| `webapp/backup.py` | Backing up and restoring the library |
 | `webapp/timeutil.py` | `as_utc()`, shared by `filters.py` and the DB layer |
 | `webapp/db/` | Every SQL statement, by domain (below) |
 | `webapp/templates/` | One template per page; names starting with `_` are partials |
@@ -604,11 +605,13 @@ Options:
   --normalize-tags  Lowercase tag names, merging ones that differ only in case, and exit (one-time admin)
   --migrate-computed-tags [--apply]  Convert stored Tag links to computed Tags and exit (one-time; dry run without --apply)
   --review-tag-overlaps [--dry-run]  Merge or separate Tags whose name another Tag includes, one by one, and exit
+  --backup [FOLDER]  Save a dated, checked copy and exit (default: `backups`, beside the library)
+  --restore FILE  Replace the library with a backup and exit; asks first and keeps the old one
   -h, --help    Show this message and exit
 
 Exit codes:
   0   Clean shutdown
-  1   Database file not found
+  1   Database file not found, or a backup or restore that couldn't be done
   2   Options that don't go together
 ```
 
@@ -618,6 +621,22 @@ Example invocations:
 python -m webapp.cli --db ~/airchivist.db
 python -m webapp.cli --db ~/airchivist.db --port 8080 --debug
 ```
+
+### Backup and restore
+
+`webapp/backup.py`. Both directions use SQLite's backup API, never a file copy:
+
+- A copied file would miss changes still in the `-wal` file. A library swapped for another file could be
+  read together with the old one's `-wal`.
+- Restoring is one write transaction on the existing file, so an open web app sees the old library or the
+  restored one, never a mix. That is why it needn't be stopped.
+- Python's `backup()` waits for a busy database forever, so the progress callback gives up after 10 seconds.
+- A copy is switched out of WAL mode, which makes it a single file, and gets a full `integrity_check`. One that
+  fails is deleted.
+- Restoring checks the backup, asks, saves the current library as `…-before-restore.db`, and then runs
+  `init_webapp_tables`, because an older backup may lack newer tables. A current library too damaged to copy is
+  moved to `…-damaged.db` instead.
+- Nothing prunes old backups: deleting the user's only good copy would be worse than using the space.
 
 ### Demo Data
 

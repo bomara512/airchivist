@@ -6,6 +6,16 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ## 2026-12-28
 
+### feat: back up and restore the library
+
+`airchivist-web --db FILE --backup` saves a dated copy and checks it. `--restore FILE` asks, keeps the current
+library, then puts the backup back.
+
+- Pro: both work with the web app open, and a restore can itself be undone.
+- Pro: a backup is one file. Copying the database by hand could miss recent changes.
+- Con: old backups are never deleted, so the folder grows by the size of the library each time.
+- Con: the default folder is on the same disk, which doesn't help if the disk fails. `--backup FOLDER` does.
+
 ### chore: health check â€” tests that check more, docs that match the code
 
 **Tests**
