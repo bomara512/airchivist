@@ -366,6 +366,17 @@ assertions until caught here on 2026-08-31.
 - Run `python -m pytest tests/scripts/test_seed_demo_db.py -q` after
   editing any of these lists, in the same response.
 
+## Keep the README's pictures current
+
+When a change alters a page shown in the README (`docs/showcase.toml` lists them), run
+`python scripts/update_readme.py` in the same response and look at each picture before finishing.
+
+- No test catches an outdated picture. The hand-made ones went from August to 2026-12-29 without anyone
+  noticing until the user did.
+- Edit the words in `docs/showcase.toml`, never in the README. It is a short showcase, so a new feature usually
+  belongs in the feature sheet instead.
+- A new page goes in `REVIEW_PAGES` in the script; a test fails until it does.
+
 ## Keep the feature sheet current
 
 `docs/feature-sheet.html` is a plain-language, functionality-focused

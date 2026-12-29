@@ -650,6 +650,12 @@ assignments, watch history/view counts). None of the engagement data reflects an
 activity; it exists purely so the seeded database exercises every feature (rediscover shelf,
 tag groups, watch-later reorder) out of the box.
 
+Sample Tags include YouTube tags, as real ones do, so the tag page has something to show.
+
+`scripts/update_readme.py` photographs this library with Playwright and rebuilds the README's Features section from
+`docs/showcase.toml`. It seeds Python's random numbers so Rediscover picks the same videos each run, and saves nothing
+unless every page and image loaded. It isn't run on GitHub, because a person should look at the pictures first.
+
 `demo.sh` at the project root wraps this into a one-command path: seed `demo.db` if it
 doesn't already exist, then run `airchivist-web --db demo.db --port 8080` (re-running it after
 the first seed skips straight to starting the server). `demo.db` is explicitly gitignored

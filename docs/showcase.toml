@@ -1,0 +1,25 @@
+# The README's Features section. After a change here, or to a page shown here, run:
+#   python scripts/update_readme.py
+#
+# `click` is a list of Playwright selectors, clicked in order before the picture is taken.
+
+also = "**Also:** search and filters, a Watch Later queue you can drag into order, a Firefox extension that saves videos and channels and marks them on YouTube, and optional AI help with sorting tags."
+
+[[pictures]]
+file = "library.jpg"
+title = "Brings back what you forgot"
+text = "Twenty videos you haven't watched in a while, picked fresh each week, above a library you can search and filter."
+page = "/"
+
+[[pictures]]
+file = "tags.jpg"
+title = "Your tags, not YouTube's"
+text = "Sort the many tags YouTube gives your videos into a few of your own. A tag then follows onto every video it fits, including new ones."
+page = "/tags"
+click = [".tag-side-item:has-text('beginner-guitar')"]
+
+[[pictures]]
+file = "channels.jpg"
+title = "Channels worth keeping"
+text = "Favorite the ones you love, and let Explore bring back the ones you saved and never returned to."
+page = "/channels"

@@ -18,23 +18,27 @@ Expect the commit history and docs to reflect this ongoing learning process.
 
 ## Features
 
-- Searchable, filterable video library (channel, tag, favorites, watch status, duration, date)
-- Tagging: sort the tags YouTube gives your videos into your own, in groups, with optional AI suggestions; tags you set on a video by hand always stick
-- Watch Later queue with drag-to-reorder
-- Rediscover shelf — resurfaces videos you've forgotten about
-- Channels you choose to keep: mark favorites, and Explore the ones you forgot
-- Firefox extension for one-click saving and status badges on YouTube itself
+<!-- showcase: made by scripts/update_readme.py from docs/showcase.toml. Don't edit it here. -->
+### Brings back what you forgot
 
-## Screenshots with sample data loaded
+Twenty videos you haven't watched in a while, picked fresh each week, above a library you can search and filter.
 
-### Main View (+ Rediscover shelf)
-![Main View ( plus Rediscover shelf)](demo-screenshots/airchivist.png)
+![Brings back what you forgot](demo-screenshots/library.jpg)
 
-### Favorites
-![Favorites](demo-screenshots/favorites.png)
+### Your tags, not YouTube's
 
-### Channels
-![Channels](demo-screenshots/channels.png)
+Sort the many tags YouTube gives your videos into a few of your own. A tag then follows onto every video it fits, including new ones.
+
+![Your tags, not YouTube's](demo-screenshots/tags.jpg)
+
+### Channels worth keeping
+
+Favorite the ones you love, and let Explore bring back the ones you saved and never returned to.
+
+![Channels worth keeping](demo-screenshots/channels.jpg)
+
+**Also:** search and filters, a Watch Later queue you can drag into order, a Firefox extension that saves videos and channels and marks them on YouTube, and optional AI help with sorting tags.
+<!-- /showcase -->
 
 ## Prerequisites
 
@@ -246,6 +250,20 @@ later — see `CLAUDE.md`.
 GitHub runs both suites, and the checks below, on every push. It starts from a clean Linux setup, on
 Python 3.12 (the oldest supported) and 3.14. The result is beside each commit, and the settings are in
 `.github/workflows/tests.yml`.
+
+## Updating the Features section
+
+One command builds the sample library, takes the pictures and rewrites the section from
+`docs/showcase.toml`. It needs Playwright and its browser (about 210 MB), once:
+
+```bash
+pip install -e ".[screenshots]"
+playwright install --only-shell chromium
+
+python scripts/update_readme.py
+```
+
+Add `--review FOLDER` to save every page there instead, light and dark, at desktop and phone width.
 
 ## Linting and type checking
 

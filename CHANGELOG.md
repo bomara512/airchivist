@@ -6,6 +6,16 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ## 2026-12-29
 
+### feat: one command rebuilds the README's features and pictures
+
+`python scripts/update_readme.py` photographs the sample library and rewrites the section from
+`docs/showcase.toml`. `--review FOLDER` saves every page in both themes and at two widths.
+
+- Pro: the pictures match the app again, and total about 1 MB instead of 5.7 MB.
+- Pro: the demo's Tags now include YouTube tags, so its tag page shows how sorting works.
+- Con: someone still has to run it. Nothing reports an outdated picture.
+- Con: it needs Playwright, a browser download of about 210 MB, and the internet.
+
 ### chore: the JavaScript tests run on Jest 30 and a current jsdom
 
 - Pro: the critical and high `npm audit` warnings are gone.

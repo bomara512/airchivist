@@ -16,10 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from crawler.datastore import _SCHEMA as _CRAWLER_SCHEMA
 from crawler.models import ChannelMetadata, FetchStatus
 from webapp.db import (
+    add_alias,
     add_canonical_to_group,
     add_to_watch_later,
     add_video,
-    add_video_tag,
     archive_channel,
     create_canonical_tag,
     create_tag_group,
@@ -113,33 +113,51 @@ VIDEOS: list[dict] = [
     {"video_id": "IcQxYrNNDcg", "title": "Simple garden hose storage container. LIMITED TOOLS NEEDED!", "channel_name": "Steve Ramsey - Woodworking for Mere Mortals", "date_published": "2024-06-18", "duration_seconds": 643, "yt_view_count": 89404},
 ]
 
-# Tag groups -> canonical tag names.
+# Tag groups -> Tags. Two Tags are left out on purpose, as in a library still being sorted.
 TAG_GROUPS: dict[str, list[str]] = {
     "Coding & Tech": ["keynote", "spring-ai", "spring-security", "spring-boot"],
     "Cooking": ["baking", "home-cooking", "chef-technique"],
     "Guitar & Music": ["beginner-guitar", "guitar-technique", "music-video"],
 }
 
-# Canonical tags that exist but aren't in any group yet (realistic incremental tagging).
-UNGROUPED_CANONICAL_TAGS = ["science-explainer", "nature-documentary"]
-
-# canonical tag name -> video_ids it applies to.
-CANONICAL_TAG_VIDEOS: dict[str, list[str]] = {
-    "keynote": ["pYDMhBVspIY"],
-    "spring-ai": ["nHnKReitDXc"],
-    "spring-security": ["zO-bktrLju8", "QXQiGS9CL20"],
-    "spring-boot": ["KnLJ-vFsjwE", "BvkGbpKb_BY", "2GHM153fs8g"],
-    "baking": ["g1GFJxVeH9c", "mvDj7DF1jsk", "Xi28pEbMdTw", "FyMWRcVTGAI"],
-    "home-cooking": ["O1JDBt6WE7A", "lF2sKFnuALw"],
-    "chef-technique": ["KUHp3ve4m50", "YGpK6U56oHM"],
-    "beginner-guitar": ["_QCt3UBTS1Y", "BI3S9xSK8Iw", "zfBkJggF9aU", "G-X1RemAzks"],
-    "guitar-technique": ["eaUbs13xBl0", "ihlDFZjNM6g", "y5D3jMuCipk"],
-    "music-video": ["dQw4w9WgXcQ", "9bZkp7q19f0", "jofNR_WkoCE"],
-    "science-explainer": ["h6fcK_fRYaI", "sNhhvQGsMEc", "1fQkVqno-uI", "iG9CE55wbtY"],
-    "nature-documentary": ["l24FBVeu3Z4"],
+# Tag -> the YouTube tags it includes -> the videos YouTube has them on. A Tag shows on
+# every video with one of them, so it is on all the videos listed under it.
+TAG_INCLUDES: dict[str, dict[str, list[str]]] = {
+    "keynote": {"opening keynote": ["pYDMhBVspIY"]},
+    "spring-ai": {"spring ai": ["nHnKReitDXc"]},
+    "spring-security": {"spring security": ["zO-bktrLju8", "QXQiGS9CL20"], "oauth": ["zO-bktrLju8"]},
+    "spring-boot": {
+        "spring boot": ["KnLJ-vFsjwE", "BvkGbpKb_BY", "2GHM153fs8g"],
+        "spring boot 4": ["KnLJ-vFsjwE"],
+        "grpc": ["2GHM153fs8g"],
+    },
+    "baking": {
+        "pastry chef": ["g1GFJxVeH9c", "mvDj7DF1jsk", "Xi28pEbMdTw", "FyMWRcVTGAI"],
+        "candy making": ["mvDj7DF1jsk"],
+        "homemade ice cream": ["FyMWRcVTGAI"],
+    },
+    "home-cooking": {"easy dinner": ["O1JDBt6WE7A"], "sandwich recipes": ["lF2sKFnuALw"]},
+    "chef-technique": {"fermentation": ["KUHp3ve4m50"], "beef jerky": ["YGpK6U56oHM"]},
+    "beginner-guitar": {
+        "guitar for beginners": ["_QCt3UBTS1Y", "BI3S9xSK8Iw", "zfBkJggF9aU", "G-X1RemAzks"],
+        "beginner guitar course": ["_QCt3UBTS1Y", "BI3S9xSK8Iw", "zfBkJggF9aU"],
+        "first guitar lesson": ["_QCt3UBTS1Y"],
+        "easy guitar riffs": ["zfBkJggF9aU"],
+    },
+    "guitar-technique": {
+        "change guitar strings": ["eaUbs13xBl0", "y5D3jMuCipk"],
+        "tune by ear": ["ihlDFZjNM6g"],
+    },
+    "music-video": {"official video": ["dQw4w9WgXcQ", "jofNR_WkoCE"], "gangnam style": ["9bZkp7q19f0"]},
+    "science-explainer": {
+        "fermi paradox": ["sNhhvQGsMEc", "1fQkVqno-uI"],
+        "short story": ["h6fcK_fRYaI"],
+        "ted talk": ["iG9CE55wbtY"],
+    },
+    "nature-documentary": {"sharks": ["l24FBVeu3Z4"]},
 }
 
-# Non-canonical tag name -> video_ids it applies to. These sit in the "unclassified" pool
+# Other YouTube tags -> the videos they are on. These sit in the "unclassified" pool
 # on the /tags page (real tags, never promoted to canonical) — gives the tagging UI
 # something to do, and mirrors how a real library accumulates raw, uncategorized tags.
 # Every tag here needs >= 2 videos: get_unclassified_tags() defaults to min_videos=2, so a
@@ -149,6 +167,10 @@ CANONICAL_TAG_VIDEOS: dict[str, list[str]] = {
 UNCLASSIFIED_TAG_VIDEOS: dict[str, list[str]] = {
     "queries": ["f5ehQCijgdw", "KnLJ-vFsjwE"],
     "guitar-maintenance": ["XiOJRhikCBg", "y5D3jMuCipk"],
+    "guitar lesson": ["_QCt3UBTS1Y", "BI3S9xSK8Iw", "zfBkJggF9aU", "G-X1RemAzks", "ihlDFZjNM6g"],
+    "guitar practice": ["BI3S9xSK8Iw", "G-X1RemAzks"],
+    "rhythm guitar": ["zfBkJggF9aU", "G-X1RemAzks"],
+    "test kitchen": ["O1JDBt6WE7A", "lF2sKFnuALw", "KUHp3ve4m50"],
     "space": ["4czjS9h4Fpg", "wE-aQO9XD1g", "FlpstXNjImY"],
     "woodworking": ["JvzoijD2YaY", "QLSYADN_BzM", "F5oV9FoAKHM", "V7u78RQxjPg", "JgLVfwRltZY"],
     "workshop": ["3lzPv_iHEyQ", "SIzDi6pSD4U", "C28ghmZVvd0", "IcQxYrNNDcg"],
@@ -235,18 +257,17 @@ def seed_content(conn: sqlite3.Connection, videos: list[dict]) -> None:
 
 
 def seed_tags(conn: sqlite3.Connection) -> None:
+    for tag_name, youtube_tags in TAG_INCLUDES.items():
+        tag_id = create_canonical_tag(conn, tag_name)
+        for youtube_tag, video_ids in youtube_tags.items():
+            add_alias(conn, tag_id, youtube_tag)
+            for video_id in video_ids:
+                link_youtube_tag(conn, video_id, youtube_tag)
+
     for group_name, tag_names in TAG_GROUPS.items():
         group_id = create_tag_group(conn, group_name)
         for tag_name in tag_names:
-            tag_id = create_canonical_tag(conn, tag_name)
-            add_canonical_to_group(conn, group_id, tag_id)
-            for video_id in CANONICAL_TAG_VIDEOS[tag_name]:
-                add_video_tag(conn, video_id, tag_id)
-
-    for tag_name in UNGROUPED_CANONICAL_TAGS:
-        tag_id = create_canonical_tag(conn, tag_name)
-        for video_id in CANONICAL_TAG_VIDEOS[tag_name]:
-            add_video_tag(conn, video_id, tag_id)
+            add_canonical_to_group(conn, group_id, create_canonical_tag(conn, tag_name))
 
     for tag_name, video_ids in UNCLASSIFIED_TAG_VIDEOS.items():
         for video_id in video_ids:

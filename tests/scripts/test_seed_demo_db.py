@@ -14,6 +14,7 @@ from scripts.seed_demo_db import (
     seed_tags,
 )
 from webapp.db import count_channels, get_explore
+from webapp.db.tag_page import get_tag_list, get_unsorted
 
 
 @pytest.fixture
@@ -83,13 +84,26 @@ class TestSeedTags:
         ).fetchone()[0]
         assert count == 12
 
-    def test_leaves_some_tags_unclassified(self, conn):
+    def test_leaves_some_youtube_tags_to_sort(self, conn):
         seed_content(conn, VIDEOS)
         seed_tags(conn)
-        count = conn.execute(
-            "SELECT COUNT(*) FROM tags WHERE is_canonical = 0"
-        ).fetchone()[0]
-        assert count == 5  # sql, guitar-maintenance, space, woodworking, workshop
+        assert len(get_unsorted(conn)) >= 5
+
+    def test_tags_come_from_the_youtube_tags_they_include(self, conn):
+        """As in a real library. The tag page has little to show for Tags added by hand."""
+        seed_content(conn, VIDEOS)
+        seed_tags(conn)
+        for (tag_id,) in conn.execute("SELECT id FROM tags WHERE is_canonical = 1").fetchall():
+            assert any(not row["own"] for row in get_tag_list(conn, tag_id, "included"))
+        assert conn.execute("SELECT COUNT(*) FROM tag_exclusions").fetchone()[0] == 0
+
+    def test_beginner_guitar_has_something_in_every_list(self, conn):
+        """It is the Tag the README shows."""
+        seed_content(conn, VIDEOS)
+        seed_tags(conn)
+        [tag_id] = conn.execute("SELECT id FROM tags WHERE name = 'beginner-guitar'").fetchone()
+        assert len(get_tag_list(conn, tag_id, "included")) >= 3
+        assert len(get_tag_list(conn, tag_id, "could")) >= 2
 
     def test_every_video_has_at_least_one_tag(self, conn):
         seed_content(conn, VIDEOS)
