@@ -346,39 +346,54 @@ class TestUpsertChannel:
         assert row["description"] == "New"
 
 
-class TestUpsertChannelStub:
-    def test_inserts_stub_record(self, tmp_path):
-        with Datastore(tmp_path / "test.db") as ds:
-            ds.upsert_channel_stub("UCabc", "My Channel", "https://youtube.com/channel/UCabc")
-            row = ds._conn.execute(
-                "SELECT * FROM channels WHERE channel_id = 'UCabc'"
-            ).fetchone()
-        assert row is not None
-        assert row["channel_name"] == "My Channel"
-        assert row["description"] is None
-        assert row["subscriber_count"] is None
+class TestUpdateChannelFromVideo:
+    def _row(self, ds):
+        return tuple(ds._conn.execute("SELECT channel_name, handle, description FROM channels").fetchone())
 
-    def test_does_not_overwrite_description_after_full_upsert(self, tmp_path):
+    def test_updates_a_bookmarked_channel(self, tmp_path):
         with Datastore(tmp_path / "test.db") as ds:
-            ds.upsert_channel(_make_channel_meta(
-                channel_id="UCabc", description="Rich description", subscriber_count=999
-            ))
-            ds.upsert_channel_stub("UCabc", "Updated Name", "https://youtube.com/channel/UCabc")
-            row = ds._conn.execute(
-                "SELECT * FROM channels WHERE channel_id = 'UCabc'"
-            ).fetchone()
-        assert row["description"] == "Rich description"
-        assert row["subscriber_count"] == 999
-        assert row["thumbnail_url"] == "https://example.com/thumb.jpg"
+            ds.upsert_channel(_make_channel_meta(handle="@old"), source_url="https://www.youtube.com/@old")
+            ds.update_channel_from_video("UCtest123", "New Name", "@New")
+            assert self._row(ds) == ("New Name", "@new", "A test description")
+            ds.update_channel_from_video("UCtest123", "New Name", None)
+            assert self._row(ds) == ("New Name", "@new", "A test description")
 
-    def test_updates_channel_name_on_conflict(self, tmp_path):
+    def test_leaves_an_unbookmarked_channel_alone(self, tmp_path):
         with Datastore(tmp_path / "test.db") as ds:
-            ds.upsert_channel_stub("UCabc", "Old Name", "https://youtube.com/channel/UCabc")
-            ds.upsert_channel_stub("UCabc", "New Name", "https://youtube.com/channel/UCabc")
-            row = ds._conn.execute(
-                "SELECT channel_name FROM channels WHERE channel_id = 'UCabc'"
-            ).fetchone()
-        assert row["channel_name"] == "New Name"
+            ds.upsert_channel(_make_channel_meta(handle="@old"))
+            ds.update_channel_from_video("UCtest123", "New Name", "@new")
+            assert self._row(ds) == ("Test Channel", "@old", "A test description")
+
+    def test_never_adds_a_channel(self, tmp_path):
+        with Datastore(tmp_path / "test.db") as ds:
+            ds.update_channel_from_video("UCtest123", "New Name", "@new")
+            assert ds._conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0] == 0
+
+
+class TestChannelDateAdded:
+    URL = "https://www.youtube.com/@test"
+
+    def _date(self, ds):
+        return ds._conn.execute("SELECT date_added FROM channels").fetchone()[0]
+
+    @pytest.mark.parametrize("stored, given, expected", [
+        ("2026-08-05", "2021-03-04", "2021-03-04"),
+        ("2020-01-01", "2021-03-04", "2020-01-01"),
+        ("2020-01-01", None, "2020-01-01"),
+    ])
+    def test_only_moves_earlier(self, tmp_path, stored, given, expected):
+        with Datastore(tmp_path / "test.db") as ds:
+            ds.upsert_channel(_make_channel_meta(), source_url=self.URL, date_added=stored)
+            ds.upsert_channel(_make_channel_meta(), source_url=self.URL, date_added=given)
+            assert self._date(ds) == expected
+
+    def test_bookmarking_an_unbookmarked_channel_dates_it_now(self, tmp_path):
+        with Datastore(tmp_path / "test.db") as ds:
+            ds.upsert_channel(_make_channel_meta(), date_added="2020-01-01")
+            ds.upsert_channel(_make_channel_meta())
+            assert self._date(ds) == "2020-01-01"
+            ds.upsert_channel(_make_channel_meta(), source_url=self.URL)
+            assert self._date(ds) == ds._conn.execute("SELECT date('now')").fetchone()[0]
 
 
 class TestChannelHandleSchema:
@@ -457,12 +472,6 @@ class TestHandlesStayCurrent:
             ds.refresh_video(self._video("@newhandle"))
             assert ds._conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0] == 0
 
-    def test_a_channel_stub_stores_the_handle_and_keeps_it(self, tmp_path):
-        with Datastore(tmp_path / "db.sqlite") as ds:
-            ds.upsert_channel_stub("UCstub", "Stub", "https://www.youtube.com/channel/UCstub", "@Stub")
-            ds.upsert_channel_stub("UCstub", "Stub", "https://www.youtube.com/channel/UCstub")
-            assert ds._conn.execute("SELECT handle FROM channels").fetchone()[0] == "@stub"
-
 
 class TestGetBookmarkedChannelIdsWithoutHandle:
     def test_returns_only_bookmarked_channels_missing_a_handle(self, tmp_path):
@@ -471,7 +480,7 @@ class TestGetBookmarkedChannelIdsWithoutHandle:
             ds.upsert_channel(_make_channel_meta("UChas", handle="@has"),
                               source_url="https://www.youtube.com/@has")
             ds.upsert_channel(_make_channel_meta("UCnotbm"))  # never bookmarked
-            ds.upsert_channel_stub("UCstub", "Stub", "https://www.youtube.com/channel/UCstub")
+            ds.upsert_channel(_make_channel_meta(channel_id="UCstub"))
             assert ds.get_bookmarked_channel_ids_without_handle() == ["UCwant"]
             assert ds.get_bookmarked_channel_ids_without_handle(include_with_handle=True) == [
                 "UChas", "UCwant",
@@ -489,7 +498,7 @@ class TestHasFullBookmarkedChannel:
 
     def test_returns_false_for_stub_only(self, tmp_path):
         with Datastore(tmp_path / "db.sqlite") as ds:
-            ds.upsert_channel_stub("UC123", "Chan", "https://www.youtube.com/channel/UC123")
+            ds.upsert_channel(_make_channel_meta(channel_id="UC123"))
             assert ds.has_full_bookmarked_channel("https://www.youtube.com/channel/UC123") is False
 
     def test_returns_false_for_a_full_record_that_was_never_bookmarked(self, tmp_path):
@@ -524,51 +533,14 @@ class TestHasFullBookmarkedChannel:
 
 
 class TestGetChannelIdsForBackfill:
-    def test_returns_channel_id_not_in_channels_table(self, tmp_path):
+    def test_covers_only_bookmarked_channels_with_something_missing(self, tmp_path):
         with Datastore(tmp_path / "test.db") as ds:
-            meta = _make_metadata(channel_id="UCabc", channel_name="Test")
-            ds.upsert_video(meta, _make_bookmark())
-            ids = ds.get_channel_ids_for_backfill()
-        assert "UCabc" in ids
-
-    def test_returns_stub_only_channel(self, tmp_path):
-        with Datastore(tmp_path / "test.db") as ds:
-            meta = _make_metadata(channel_id="UCabc", channel_name="Test")
-            ds.upsert_video(meta, _make_bookmark())
-            ds.upsert_channel_stub("UCabc", "Test", "https://youtube.com/channel/UCabc")
-            ids = ds.get_channel_ids_for_backfill()
-        assert "UCabc" in ids
-
-    def test_excludes_fully_fetched_channel(self, tmp_path):
-        with Datastore(tmp_path / "test.db") as ds:
-            meta = _make_metadata(channel_id="UCabc", channel_name="Test")
-            ds.upsert_video(meta, _make_bookmark())
-            ds.upsert_channel(_make_channel_meta(channel_id="UCabc"))
-            ids = ds.get_channel_ids_for_backfill()
-        assert "UCabc" not in ids
-
-    def test_returns_empty_list_when_no_videos(self, tmp_path):
-        with Datastore(tmp_path / "test.db") as ds:
-            ids = ds.get_channel_ids_for_backfill()
-        assert ids == []
-
-    def test_returns_video_channel_with_null_thumbnail(self, tmp_path):
-        # Channel has a description but no thumbnail (e.g. fetched before the
-        # thumbnail fix) — it needs re-fetching.
-        with Datastore(tmp_path / "test.db") as ds:
-            meta = _make_metadata(channel_id="UCabc", channel_name="Test")
-            ds.upsert_video(meta, _make_bookmark())
-            ds.upsert_channel(_make_channel_meta(channel_id="UCabc", thumbnail_url=None))
-            ids = ds.get_channel_ids_for_backfill()
-        assert "UCabc" in ids
-
-    def test_returns_bookmark_only_channel_with_null_thumbnail(self, tmp_path):
-        # A channel with no associated videos (bookmark-only) that lacks a
-        # thumbnail must still be reachable for backfill.
-        with Datastore(tmp_path / "test.db") as ds:
-            ds.upsert_channel(_make_channel_meta(channel_id="UConly", thumbnail_url=None))
-            ids = ds.get_channel_ids_for_backfill()
-        assert "UConly" in ids
+            ds.upsert_video(_make_metadata(channel_id="UCunknown"), _make_bookmark())
+            ds.upsert_channel(_make_channel_meta(channel_id="UCunbookmarked", description=None))
+            for name, missing in {"full": {}, "nodesc": {"description": None}, "nothumb": {"thumbnail_url": None}}.items():
+                ds.upsert_channel(_make_channel_meta(channel_id=f"UC{name}", **missing),
+                                  source_url=f"https://www.youtube.com/@{name}")
+            assert sorted(ds.get_channel_ids_for_backfill()) == ["UCnodesc", "UCnothumb"]
 
 
 class TestWalMode:

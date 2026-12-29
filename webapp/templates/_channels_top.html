@@ -1,0 +1,31 @@
+<h2 class="section-label" {% if is_search %}data-search{% endif %}>Channels ({{ channel_count }})
+  {% if archived_count %}<a href="{{ url_for('main.channels_archived') }}" class="section-link">Archived</a>{% endif %}</h2>
+{% if explore %}
+<section class="shelf" id="explore-shelf">
+  <div class="shelf-header">
+    <h2>Explore</h2>
+    <div class="shelf-controls">
+      <button type="button" class="shelf-icon-btn" data-act="refresh" aria-label="Refresh Explore" title="Show six others">&#8635;</button>
+    </div>
+  </div>
+  <div class="shelf-body">
+    <div class="shelf-container">
+      <button type="button" class="carousel-arrow carousel-arrow--prev" aria-label="Previous">&#8249;</button>
+      <div class="shelf-viewport">
+        <div class="shelf-track">
+          {% for ch in explore %}{% with place="explore" %}{% include "_channel_card.html" %}{% endwith %}{% endfor %}
+        </div>
+      </div>
+      <button type="button" class="carousel-arrow carousel-arrow--next" aria-label="Next">&#8250;</button>
+    </div>
+    <div class="shelf-footer"><p>These wait here until you open, star, archive or skip them</p></div>
+  </div>
+</section>
+{% endif %}
+{% if starred %}
+<h3 class="section-label">Starred</h3>
+<div class="channel-grid">
+  {% for ch in starred %}{% with place="starred" %}{% include "_channel_card.html" %}{% endwith %}{% endfor %}
+</div>
+{% endif %}
+{% if channels and (explore or starred) %}<h3 class="section-label">Everything else</h3>{% endif %}

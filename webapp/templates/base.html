@@ -80,7 +80,7 @@
   <div id="delete-modal" class="modal-overlay" aria-hidden="true">
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
       <h3 id="delete-modal-title">Delete permanently?</h3>
-      <p>This video will be removed from your library and cannot be restored.</p>
+      <p id="delete-modal-text"></p>
       <div class="modal-actions">
         <button id="delete-modal-cancel" class="secondary-btn">Cancel</button>
         <button id="delete-modal-confirm" class="btn-delete-confirm">Delete permanently</button>
@@ -105,7 +105,7 @@
     <div class="tag-picker-slot"></div>
     <div class="context-menu-note"></div>
   </div>
-  <div id="card-notice" class="tag-notice" aria-live="polite"></div>
+  <div id="card-notice" class="action-notice" aria-live="polite"></div>
   <script type="application/json" id="tag-names">{{ tag_names | tojson }}</script>
 
   <script src="{{ url_for('static', filename='tag-shared.js') }}"></script>
@@ -158,30 +158,37 @@
 
     // Delete confirmation modal
     var deleteModal = document.getElementById('delete-modal');
-    var pendingDeleteForm = null;
+    var onDeleteConfirmed = null;
 
-    function openDeleteModal(form) {
-      pendingDeleteForm = form;
+    // Also used by channels.js
+    window.confirmDelete = function (ask) {
+      onDeleteConfirmed = ask.onConfirm;
+      document.getElementById('delete-modal-title').textContent = ask.title;
+      document.getElementById('delete-modal-text').textContent = ask.text;
       deleteModal.setAttribute('aria-hidden', 'false');
       deleteModal.classList.add('modal-open');
       document.getElementById('delete-modal-confirm').focus();
-    }
+    };
 
     function closeDeleteModal() {
       deleteModal.setAttribute('aria-hidden', 'true');
       deleteModal.classList.remove('modal-open');
-      pendingDeleteForm = null;
+      onDeleteConfirmed = null;
     }
 
     document.addEventListener('submit', function (e) {
       var form = e.target.closest('form[data-confirm-delete]');
       if (!form) return;
       e.preventDefault();
-      openDeleteModal(form);
+      window.confirmDelete({
+        title: 'Delete permanently?',
+        text: 'This video will be removed from your library and cannot be restored.',
+        onConfirm: function () { form.submit(); }
+      });
     });
 
     document.getElementById('delete-modal-confirm').addEventListener('click', function () {
-      if (pendingDeleteForm) pendingDeleteForm.submit();
+      if (onDeleteConfirmed) onDeleteConfirmed();
       closeDeleteModal();
     });
 

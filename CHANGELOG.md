@@ -4,6 +4,32 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-28
+
+### feat: channels you choose to keep, with stars, archiving and Explore
+
+The Channels page listed every channel you had saved a video from, more than half of them never
+chosen, and offered nothing to do with any of them. It now lists only channels you bookmarked.
+
+- **Explore** puts six forgotten channels in front of you and waits until you deal with them. It is a
+  shelf like Rediscover: collapsible, scrolling, with star, archive and "not now" over each picture.
+- Channel cards look like video cards, with star and archive over the picture.
+- **Star** keeps the ones you know at the top. **Archive** puts one away and leaves its videos alone;
+  an archived channel can be restored, or deleted for good.
+- A channel's name opens it on YouTube; "12 saved videos" opens those.
+- The extension's popup can star, archive, restore and delete a channel, and an archived channel's
+  name is red on YouTube.
+- Saving a video no longer adds its channel, and `--backfill-channels` covers bookmarked ones only.
+- Imported channel bookmarks keep the date they were made.
+- Fixed: the demo library's channels weren't stored as bookmarked, and had the wrong address.
+- The library's channel filter also finds a renamed channel's videos saved under its other name.
+- Fixed: channel pictures could fail to load, because Google refuses requests naming a localhost page.
+- Pro: a list of hundreds becomes six at a time.
+- Con: a library from before this keeps its unchosen channels in the database, unseen, until they
+  are removed by hand.
+- Con: a channel deleted here comes back if its bookmark is imported again. Archiving doesn't have
+  that problem.
+
 ## 2026-12-27
 
 ### fix: tags saved with a non-English capital letter can be sorted

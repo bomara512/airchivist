@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 from datetime import date as _date
 
@@ -93,3 +94,8 @@ def shelf_reason(video: dict) -> str:
     every template that uses it.
     """
     return last_viewed_reason(video.get("personal_view_count") or 0, video.get("date_last_viewed"))
+
+
+def card_picture(url: str) -> str:
+    """A channel picture at twice the size a card shows it, rather than the stored full size."""
+    return re.sub(r"=s0$", "=s300", url)

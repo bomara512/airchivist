@@ -211,6 +211,14 @@ describe('checkCurrentChannel', () => {
     expect(h1.style.color).toBe('rgb(56, 142, 60)');
   });
 
+  test('tints the channel title red when the channel is archived', async () => {
+    setLocation(CHANNEL_URL);
+    const h1 = withChannelTitle();
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'hidden' });
+    await content.checkCurrentChannel();
+    expect(h1.style.color).toBe('rgb(229, 57, 53)');
+  });
+
   test('sends the canonical channel URL, not the current page URL', async () => {
     setLocation(`${CHANNEL_URL}/videos?view=0`);
     withChannelTitle();
@@ -283,6 +291,14 @@ describe('checkCurrentVideoChannel', () => {
     global.browser.runtime.sendMessage.mockResolvedValue({ status: 'exists' });
     await content.checkCurrentVideoChannel();
     expect(link.style.color).toBe(GREEN);
+  });
+
+  test('tints the channel name red when the channel is archived', async () => {
+    setLocation(VIDEO_URL);
+    const link = withOwnerLink();
+    global.browser.runtime.sendMessage.mockResolvedValue({ status: 'hidden' });
+    await content.checkCurrentVideoChannel();
+    expect(link.style.color).toBe('rgb(229, 57, 53)');
   });
 
   test('sends the canonical channel URL from the owner link', async () => {

@@ -1,18 +1,42 @@
-<div class="channel-card">
-  <a href="{{ url_for('main.index', channel=ch.channel_name) }}" class="channel-avatar">
-    {% if ch.thumbnail_url %}
-    <img src="{{ ch.thumbnail_url }}" alt="{{ ch.channel_name }}" loading="lazy">
-    {% else %}
-    <div class="no-thumb"></div>
+{# `place` is the section the card is in: explore, starred, list or archived. #}
+{% set visit = url_for('main.channel_visit', channel_id=ch.channel_id) %}
+<div class="channel-card" data-channel-id="{{ ch.channel_id }}" data-channel-url="{{ ch.channel_url }}"
+     data-name="{{ ch.channel_name }}" data-place="{{ place }}">
+  <div class="thumb-wrap">
+    <a href="{{ visit }}" class="thumb-link channel-thumb" target="_blank" rel="noopener noreferrer" data-visit tabindex="-1" aria-hidden="true">
+      {# no-referrer: Google refuses (429) pictures asked for by a localhost page. #}
+      {% if ch.thumbnail_url %}
+      {% for part in ("backdrop", "avatar") %}
+      <img class="channel-thumb-{{ part }}" src="{{ ch.thumbnail_url | card_picture }}" alt="" referrerpolicy="no-referrer"
+           {% if place != "explore" %}loading="lazy"{% endif %}>
+      {% endfor %}
+      {% endif %}
+      {% if place == "explore" %}<span class="channel-opened" {% if not ch.opened %}hidden{% endif %}>Opened</span>{% endif %}
+    </a>
+    {% if place != "archived" %}
+    <button type="button" class="thumb-btn thumb-btn--first channel-star" data-act="star" aria-pressed="{{ 'true' if ch.is_starred else 'false' }}"
+            aria-label="Star" title="{{ 'Unstar' if ch.is_starred else 'Star' }}"></button>
+    <div class="thumb-actions-right">
+      <button type="button" class="thumb-btn thumb-btn--danger" data-act="archive" aria-label="Archive" title="Archive this channel">&#8856;</button>
+      {% if place == "explore" %}
+      <button type="button" class="thumb-btn thumb-btn--danger" data-act="skip" aria-label="Not now" title="Not now: show another">✕</button>
+      {% endif %}
+    </div>
     {% endif %}
-  </a>
+  </div>
   <div class="channel-info">
-    <a href="{{ url_for('main.index', channel=ch.channel_name) }}" class="channel-name">{{ ch.channel_name }}</a>
+    <a href="{{ visit }}" class="channel-name" target="_blank" rel="noopener noreferrer" data-visit>{{ ch.channel_name }}</a>
     <div class="channel-meta">
       {% if ch.subscriber_count %}<span>{{ ch.subscriber_count | view_count }} subscribers</span>{% endif %}
-      <span>{{ ch.video_count }} video{{ '' if ch.video_count == 1 else 's' }}</span>
+      {% if ch.video_count %}<span><a href="{{ url_for('main.index', channel=ch.videos_channel_name) }}">{{ ch.video_count }} saved video{{ '' if ch.video_count == 1 else 's' }}</a></span>{% endif %}
     </div>
     {% if ch.description %}<p class="channel-desc">{{ ch.description | truncate(140) }}</p>{% endif %}
-    <a href="{{ ch.channel_url }}" target="_blank" rel="noopener" class="channel-external">View on YouTube &#8599;</a>
+    {% if place == "explore" %}<p class="card-secondary-meta">Found in {{ ch.date_added[:4] }}</p>{% endif %}
+    {% if place == "archived" %}
+    <div class="hidden-actions">
+      <button type="button" class="btn-restore" data-act="restore">Restore</button>
+      <button type="button" class="btn-delete" data-act="delete">Delete permanently</button>
+    </div>
+    {% endif %}
   </div>
 </div>

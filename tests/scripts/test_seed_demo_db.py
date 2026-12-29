@@ -3,7 +3,17 @@ from datetime import UTC, datetime
 
 import pytest
 
-from scripts.seed_demo_db import CHANNELS, VIDEOS, bootstrap_schema, run, seed_content, seed_engagement, seed_tags
+from scripts.seed_demo_db import (
+    CHANNELS,
+    CHANNELS_TO_EXPLORE,
+    VIDEOS,
+    bootstrap_schema,
+    run,
+    seed_content,
+    seed_engagement,
+    seed_tags,
+)
+from webapp.db import count_channels, get_explore
 
 
 @pytest.fixture
@@ -26,8 +36,17 @@ class TestSeedContent:
     def test_inserts_all_channels(self, conn):
         seed_content(conn, VIDEOS)
         count = conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
-        assert count == len(CHANNELS)
-        assert count == 12
+        assert count == len(CHANNELS) + len(CHANNELS_TO_EXPLORE) == 14
+
+    def test_every_part_of_the_channels_page_has_something(self, conn):
+        seed_content(conn, VIDEOS)
+        seed_engagement(conn)
+        assert count_channels(conn) == 13
+        assert count_channels(conn, starred=True) == 2
+        assert count_channels(conn, archived=True) == 1
+        explore = get_explore(conn, new_visit=True)
+        assert len(explore) == 6 and [c["video_count"] for c in explore[:6]].count(0) == 2
+        assert len({c["date_added"] for c in explore}) == 6
 
     def test_video_ids_are_real_youtube_ids(self, conn):
         seed_content(conn, VIDEOS)

@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 from webapp.filters import (
+    card_picture,
     format_date,
     format_duration,
     format_view_count,
@@ -183,3 +184,9 @@ class TestShelfReason:
 
     def test_null_view_count_is_treated_as_never_opened(self):
         assert shelf_reason({"personal_view_count": None, "date_last_viewed": None}) == "Never opened"
+
+
+def test_card_picture_asks_for_a_small_one():
+    assert card_picture("https://img.example/a=b=s0") == "https://img.example/a=b=s300"
+    assert card_picture("https://img.example/a=s900-c-k") == "https://img.example/a=s900-c-k"
+    assert card_picture("https://img.example/a") == "https://img.example/a"

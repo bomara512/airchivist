@@ -20,11 +20,13 @@ from webapp.db import (
     add_to_watch_later,
     add_video,
     add_video_tag,
+    archive_channel,
     create_canonical_tag,
     create_tag_group,
     hide_video,
     init_webapp_tables,
     link_youtube_tag,
+    set_channel_starred,
     set_favorite,
     set_watched,
     upsert_channel,
@@ -53,6 +55,14 @@ CHANNELS: dict[str, tuple[str, str, str]] = {
     "National Geographic": ("UCpVm7bg6pXKo1Pr6k5kxG9A", "https://www.youtube.com/@NatGeo", "https://yt3.googleusercontent.com/-FOFg8o1y4dAHDB2MvhORHnLMOaaOKnaNUNsrU-U57Eac6gjB5VO8sYJQC1KkULGQvKP2XpArA=s0"),
     "Steve Ramsey - Woodworking for Mere Mortals": ("UCBB7sYb14uBtk8UqSQYc9-w", "https://www.youtube.com/@SteveRamsey", "https://yt3.googleusercontent.com/ytc/AIdro_nQ0eOGcisyW6KnwWnidTVPqCoUr5o9hiYODFlke6W5cg=s0"),
 }
+
+# Channels worth another look, with no saved videos: what Explore is for.
+CHANNELS_TO_EXPLORE: dict[str, tuple[str, str, str]] = {
+    "Blender": ("UCSMOQeBJ2RAnuFungnQOxLg", "https://www.youtube.com/@BlenderOfficial", "https://yt3.googleusercontent.com/ytc/AIdro_nqhez5E1j4YzrCvzTAAB6z_KDFFZznqWv0x-vfY2gsXdY=s0"),
+    "The Planetary Society": ("UCi0TZmFfgS4oQPcRQ6-KRXg", "https://www.youtube.com/@PlanetarySociety", "https://yt3.googleusercontent.com/411FRplLk4EXmxyJL8gSl44U205sVBoSP7m-uZwiZUIT-0skIRdJY1a6WjQjE-EUrmEaXw2Ubw=s0"),
+}
+STARRED_CHANNELS = ["Bon Appétit", "NASA"]
+ARCHIVED_CHANNELS = ["TV Norge"]
 
 # 44 real videos. Real, verified via `yt-dlp` on 2026-08-19 — see
 # docs/superpowers/specs/2026-08-19-demo-seed-data-design.md for the source table.
@@ -181,17 +191,21 @@ def bootstrap_schema(db_path: str) -> None:
 
 
 def _channel_metadata(name: str) -> ChannelMetadata:
-    channel_id, channel_url, thumbnail_url = CHANNELS[name]
+    channel_id, _, thumbnail_url = (CHANNELS | CHANNELS_TO_EXPLORE)[name]
     return ChannelMetadata(
-        channel_id=channel_id, channel_name=name, channel_url=channel_url,
+        channel_id=channel_id, channel_name=name, channel_url=f"https://www.youtube.com/channel/{channel_id}",
         description=None, subscriber_count=None, thumbnail_url=thumbnail_url,
         fetch_status=FetchStatus.OK,
     )
 
 
 def seed_content(conn: sqlite3.Connection, videos: list[dict]) -> None:
-    for name in {v["channel_name"] for v in videos}:
-        upsert_channel(conn, _channel_metadata(name))
+    # Sorted, and a season apart: channels found over the years rather than all today.
+    for i, (name, (_, bookmark_url, _)) in enumerate(sorted((CHANNELS | CHANNELS_TO_EXPLORE).items())):
+        meta = _channel_metadata(name)
+        upsert_channel(conn, meta, source_url=bookmark_url)
+        conn.execute("UPDATE channels SET date_added = ? WHERE channel_id = ?",
+                     ((ANCHOR - timedelta(days=30 + i * 90)).date().isoformat(), meta.channel_id))
 
     for i, v in enumerate(videos):
         add_video(
@@ -240,6 +254,11 @@ def seed_tags(conn: sqlite3.Connection) -> None:
 
 
 def seed_engagement(conn: sqlite3.Connection) -> None:
+    for name in STARRED_CHANNELS:
+        set_channel_starred(conn, CHANNELS[name][0], True)
+    for name in ARCHIVED_CHANNELS:
+        archive_channel(conn, CHANNELS[name][0])
+
     for video_id in FAVORITE_VIDEO_IDS:
         set_favorite(conn, video_id, True)
 

@@ -3,7 +3,7 @@ from flask import Blueprint, abort, g, jsonify, redirect, render_template, reque
 
 from crawler.models import YT_CHANNEL_RE, FetchStatus, canonical_channel_url, extract_video_id
 from webapp import db as _db
-from webapp.api import ApiStatus, cors_json, form_or_extension, video_api_route
+from webapp.api import ApiStatus, channel_api_route, cors_json, form_or_extension, video_api_route
 from webapp.callers import Caller, open_to, started_by_another_site
 from webapp.filters import shelf_expires_label
 from webapp.pagination import pagination_context, requested_page
@@ -79,32 +79,76 @@ def channels():
     sort_by, sort_dir = _CHANNEL_SORT_PRESETS[sort]
     search = request.args.get("search") or None
     has_videos = request.args.get("has_videos") == "1"
-    append = request.args.get("append") == "1"
+    is_fragment = bool(request.headers.get("HX-Request"))
+    # A search is one list of results. Otherwise starred channels have their own section,
+    # so the list below leaves them out.
+    filters = dict(search=search, has_videos=has_videos)
+    is_search = bool(search or has_videos)
+    listed = dict(**filters, starred=None if is_search else False)
 
-    total = _db.count_channels(g.db, search=search, has_videos=has_videos)
-    # Unlike index/hidden, this route clamps before querying: an out-of-range
-    # ?page= shows the last page's channels rather than an empty grid.
-    pagination = pagination_context(
-        "main.channels", requested_page=requested_page(request.args), total=total, page_size=PAGE_SIZE,
-    )
-    channel_rows = _db.get_channels_page(
-        g.db, sort_by=sort_by, sort_dir=sort_dir,
-        search=search, has_videos=has_videos, page=pagination["page"], page_size=PAGE_SIZE,
-    )
-
+    # "Load more" says how many are already in the list, rather than which page it wants:
+    # archiving and starring take channels out, and page 2 would then skip as many.
+    total = _db.count_channels(g.db, **listed)
+    offset = min(max(request.args.get("offset", 0, type=int), 0), total)
     template_vars = dict(
-        channels=channel_rows,
+        channels=_db.get_channels_page(g.db, sort_by=sort_by, sort_dir=sort_dir, **listed,
+                                       offset=offset, page_size=PAGE_SIZE),
+        more_url=url_for("main.channels", sort=sort, search=search, has_videos=int(has_videos) or None, append=1)
+        if offset + PAGE_SIZE < total else None,
         current_sort=sort,
         current_search=search,
         has_videos=has_videos,
+        is_search=is_search,
+    )
+    if is_fragment and request.args.get("append") == "1":
+        return render_template("_channels_load_more.html", **template_vars)
+
+    template_vars["channel_count"] = _db.count_channels(g.db, **filters)
+    template_vars["archived_count"] = _db.count_channels(g.db, archived=True)
+    if not is_search:
+        template_vars["starred"] = _db.get_channels_page(
+            g.db, sort_by=sort_by, sort_dir=sort_dir, starred=True, page_size=None)
+        template_vars["explore"] = _db.get_explore(g.db, new_visit=not is_fragment)
+    if is_fragment and request.args.get("part") == "top":
+        return render_template("_channels_top.html", **template_vars)
+    return render_template("_channels_container.html" if is_fragment else "channels.html",
+                           is_fragment=is_fragment, **template_vars)
+
+
+@bp.route("/channels/explore/refresh", methods=["POST"])
+def channels_explore_refresh():
+    _db.refresh_explore(g.db)
+    return "", 204
+
+
+@bp.route("/channels/<channel_id>/explore/remove", methods=["POST"])
+def channel_skip_explore(channel_id):
+    _db.skip_explore(g.db, channel_id)
+    return "", 204
+
+
+@bp.route("/channels/archived")
+def channels_archived():
+    page = requested_page(request.args)
+    total = _db.count_channels(g.db, archived=True)
+    pagination = pagination_context(
+        "main.channels_archived", requested_page=page, total=total, page_size=PAGE_SIZE)
+    return render_template(
+        "channels-archived.html",
+        channels=_db.get_channels_page(g.db, sort_by="date_hidden", archived=True,
+                                       offset=(pagination["page"] - 1) * PAGE_SIZE, page_size=PAGE_SIZE),
         **pagination,
     )
 
-    if request.headers.get("HX-Request"):
-        if append:
-            return render_template("_channels_load_more.html", **template_vars)
-        return render_template("_channels_container.html", **template_vars)
-    return render_template("channels.html", **template_vars)
+
+@bp.route("/channels/<channel_id>/visit")
+def channel_visit(channel_id):
+    channel = _db.get_channel(g.db, channel_id)
+    if channel is None:
+        abort(404)
+    if not started_by_another_site():
+        _db.record_channel_opened(g.db, channel_id)
+    return redirect(channel["channel_url"])
 
 
 @bp.route("/visit/<video_id>")
@@ -158,8 +202,15 @@ def api_add():
     if meta.fetch_status != FetchStatus.OK:
         return {"status": ApiStatus.ERROR, "error": meta.fetch_error or "fetch failed"}
 
+    _db.update_channel_from_video(g.db, meta.channel_id, meta.channel_name, meta.channel_handle)
     _db.record_visit(g.db, video_id)
     return {"status": ApiStatus.ADDED, "title": meta.title}
+
+
+def _channel_status(channel: dict) -> dict:
+    status = ApiStatus.HIDDEN if channel["is_hidden"] else ApiStatus.EXISTS
+    # channel_url: the extension's page may be at an address the later actions wouldn't recognize
+    return {"status": status, "channel_name": channel["channel_name"], "channel_url": channel["channel_url"]}
 
 
 @bp.route("/api/channel/status", methods=["GET", "OPTIONS"])
@@ -171,9 +222,7 @@ def api_channel_status():
         return {"status": ApiStatus.ERROR, "error": "Not a YouTube channel URL"}, 400
 
     existing = _db.get_bookmarked_channel(g.db, url)
-    if existing:
-        return {"status": ApiStatus.EXISTS, "channel_name": existing["channel_name"]}
-    return {"status": ApiStatus.NOT_FOUND}
+    return _channel_status(existing) if existing else {"status": ApiStatus.NOT_FOUND}
 
 
 @bp.route("/api/channel/add", methods=["POST", "OPTIONS"])
@@ -187,7 +236,7 @@ def api_channel_add():
 
     existing = _db.get_bookmarked_channel(g.db, url)
     if existing:
-        return {"status": ApiStatus.EXISTS, "channel_name": existing["channel_name"]}
+        return _channel_status(existing)
 
     # Imported locally so tests can monkeypatch crawler.metadata_fetcher.fetch_channel_metadata.
     from crawler.metadata_fetcher import fetch_channel_metadata
@@ -200,10 +249,58 @@ def api_channel_add():
     # was not bookmarked under; the fetch has now resolved its channel ID. Still
     # upsert, to refresh its details (and handle); the first bookmark address is kept.
     known = _db.get_channel(g.db, meta.channel_id)
-    already_bookmarked = bool(known and known["source_url"])
     _db.upsert_channel(g.db, meta, source_url=canonical_channel_url(url))
-    status = ApiStatus.EXISTS if already_bookmarked else ApiStatus.ADDED
-    return {"status": status, "channel_name": meta.channel_name}
+    if known and known["source_url"]:
+        return _channel_status({**known, "channel_name": meta.channel_name})
+    return {"status": ApiStatus.ADDED, "channel_name": meta.channel_name}
+
+
+@bp.route("/api/channel/star/add", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
+@channel_api_route
+def api_channel_star_add(channel):
+    _db.set_channel_starred(g.db, channel["channel_id"], True)
+    return {"status": ApiStatus.ADDED}
+
+
+@bp.route("/api/channel/star/remove", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
+@channel_api_route
+def api_channel_star_remove(channel):
+    _db.set_channel_starred(g.db, channel["channel_id"], False)
+    return {"status": ApiStatus.REMOVED}
+
+
+@bp.route("/api/channel/star/status", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
+@channel_api_route
+def api_channel_star_status(channel):
+    return {"is_starred": bool(channel["is_starred"])}
+
+
+@bp.route("/api/channel/hide", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
+@channel_api_route
+def api_channel_hide(channel):
+    _db.archive_channel(g.db, channel["channel_id"])
+    return _channel_status({**channel, "is_hidden": True})
+
+
+@bp.route("/api/channel/unhide", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
+@channel_api_route
+def api_channel_unhide(channel):
+    _db.restore_channel(g.db, channel["channel_id"])
+    return _channel_status({**channel, "is_hidden": False})
+
+
+@bp.route("/api/channel/delete", methods=["POST", "OPTIONS"])
+@open_to(Caller.EXTENSION)
+@channel_api_route
+def api_channel_delete(channel):
+    if not _db.delete_channel(g.db, channel["channel_id"]):
+        return {"status": ApiStatus.ERROR, "error": "Archive the channel before deleting it"}, 409
+    return {"status": ApiStatus.REMOVED}
 
 
 @bp.route("/install")

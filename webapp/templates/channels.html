@@ -21,8 +21,10 @@
   </div>
 </form>
 
-<h2 class="section-label">Channels ({{ total }})</h2>
+<div id="channel-top">{% include "_channels_top.html" %}</div>
 <div id="channel-container">
   {% include "_channels_container.html" %}
 </div>
+<script src="{{ url_for('static', filename='shelf.js') }}" defer></script>
+<script src="{{ url_for('static', filename='channels.js') }}" defer></script>
 {% endblock %}

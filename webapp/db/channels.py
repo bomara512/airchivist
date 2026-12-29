@@ -1,23 +1,17 @@
 import sqlite3
+from datetime import UTC, datetime
 
 from crawler.models import ChannelMetadata, bookmarked_channel_match, normalize_handle
 
-
-def get_all_channels(conn: sqlite3.Connection) -> list[dict]:
-    rows = conn.execute(
-        "SELECT channel_id, channel_name, channel_url, description, "
-        "subscriber_count, thumbnail_url, fetch_error, fetch_status, date_added "
-        "FROM channels ORDER BY channel_name"
-    ).fetchall()
-    return [dict(r) for r in rows]
+_DETAIL_COLUMNS = (
+    "channel_id, channel_name, channel_url, description, subscriber_count, thumbnail_url, "
+    "source_url, handle, fetch_error, fetch_status, date_added, is_starred, is_hidden"
+)
 
 
 def get_channel(conn: sqlite3.Connection, channel_id: str) -> dict | None:
     row = conn.execute(
-        "SELECT channel_id, channel_name, channel_url, description, "
-        "subscriber_count, thumbnail_url, source_url, handle, fetch_error, fetch_status, "
-        "date_added FROM channels WHERE channel_id = ?",
-        (channel_id,),
+        f"SELECT {_DETAIL_COLUMNS} FROM channels WHERE channel_id = ?", (channel_id,)
     ).fetchone()
     return dict(row) if row else None
 
@@ -48,7 +42,10 @@ def upsert_channel(
             source_url       = COALESCE(channels.source_url, excluded.source_url),
             handle           = COALESCE(excluded.handle, channels.handle),
             fetch_error      = excluded.fetch_error,
-            fetch_status     = excluded.fetch_status
+            fetch_status     = excluded.fetch_status,
+            -- When the user found it, not when a video of it was saved.
+            date_added       = CASE WHEN channels.source_url IS NULL AND excluded.source_url IS NOT NULL
+                                    THEN date('now') ELSE channels.date_added END
         """,
         (
             meta.channel_id, meta.channel_name, meta.channel_url,
@@ -60,6 +57,15 @@ def upsert_channel(
     return True
 
 
+def update_channel_from_video(conn: sqlite3.Connection, channel_id: str | None, channel_name: str | None,
+                              handle: str | None) -> None:
+    """As the crawler's: keep a bookmarked channel's name and handle current, adding none."""
+    conn.execute("UPDATE channels SET channel_name = COALESCE(?, channel_name), handle = COALESCE(?, handle) "
+                 "WHERE channel_id = ? AND source_url IS NOT NULL",
+                 (channel_name, normalize_handle(handle), channel_id))
+    conn.commit()
+
+
 def get_bookmarked_channel(conn: sqlite3.Connection, url: str) -> dict | None:
     """The channel `url` names, if the user bookmarked it; None otherwise.
 
@@ -68,10 +74,7 @@ def get_bookmarked_channel(conn: sqlite3.Connection, url: str) -> dict | None:
     """
     where, params = bookmarked_channel_match(url)
     row = conn.execute(
-        "SELECT channel_id, channel_name, channel_url, description, "
-        "subscriber_count, thumbnail_url, source_url, handle, fetch_error, fetch_status, "
-        f"date_added FROM channels WHERE {where}",
-        params,
+        f"SELECT {_DETAIL_COLUMNS} FROM channels WHERE {where}", params
     ).fetchone()
     return dict(row) if row else None
 
@@ -81,56 +84,84 @@ _CHANNEL_SORT_COLUMNS = {
     "subscriber_count": "c.subscriber_count",
     "channel_name": "c.channel_name",
     "date_added": "c.date_added",
+    "date_hidden": "c.date_hidden",
 }
 
+# The videos joined are the ones the library lists, so a channel's number matches the list
+# it opens. That list is found by a name on the videos, which for a channel renamed since may
+# not be the channel's own; any of the videos' names finds them all, so MAX just picks one.
+CARD_SELECT = """
+    SELECT c.channel_id, c.channel_name, c.channel_url, c.description, c.subscriber_count,
+           c.thumbnail_url, c.date_added, c.is_starred, c.date_last_opened, c.explore_since,
+           COUNT(v.id) AS video_count, MAX(v.channel_name) AS videos_channel_name
+      FROM channels c
+      LEFT JOIN videos v ON v.channel_id = c.channel_id AND v.is_hidden = 0 AND v.fetch_status = 'ok'
+"""
 
-def _channel_where(search: str | None) -> tuple[str, list]:
-    """Build the shared WHERE fragment + params for channel name search."""
+
+def _channel_filters(search: str | None, has_videos: bool, starred: bool | None, archived: bool) -> tuple[str, list]:
+    """The WHERE, GROUP BY and HAVING shared by the page query and the count."""
+    clauses = ["c.source_url IS NOT NULL", "c.is_hidden = ?"]
+    params: list = [archived]
     if search:
-        return " WHERE c.channel_name LIKE '%' || ? || '%'", [search]
-    return "", []
+        clauses.append("c.channel_name LIKE '%' || ? || '%'")
+        params.append(search)
+    if starred is not None:
+        clauses.append("c.is_starred = ?")
+        params.append(starred)
+    having = " HAVING COUNT(v.id) > 0" if has_videos else ""
+    return f" WHERE {' AND '.join(clauses)} GROUP BY c.channel_id{having}", params
 
 
 def get_channels_page(conn: sqlite3.Connection, *, sort_by: str = "video_count", sort_dir: str = "desc",
-                      search: str | None = None, has_videos: bool = False, page: int = 1, page_size: int = 100) -> list[dict]:
-    """Return one page of channels with a computed video_count, filtered/sorted."""
+                      search: str | None = None, has_videos: bool = False, starred: bool | None = None,
+                      archived: bool = False, offset: int = 0, page_size: int | None = 100) -> list[dict]:
+    """Bookmarked channels after the first `offset`, all of them with `page_size=None`."""
     if sort_by not in _CHANNEL_SORT_COLUMNS:
         raise ValueError(f"invalid sort_by: {sort_by}")
     if sort_dir not in ("asc", "desc"):
         raise ValueError(f"invalid sort_dir: {sort_dir}")
 
-    where_sql, params = _channel_where(search)
-    having_sql = " HAVING video_count > 0" if has_videos else ""
+    filters, params = _channel_filters(search, has_videos, starred, archived)
     col = _CHANNEL_SORT_COLUMNS[sort_by]
     # NULLs (e.g. subscriber_count) sort last regardless of direction; stable tiebreak on name.
-    order_sql = f" ORDER BY {col} IS NULL, {col} {sort_dir.upper()}, c.channel_name ASC"
-
-    sql = (
-        "SELECT c.channel_id, c.channel_name, c.channel_url, c.description, "
-        "c.subscriber_count, c.thumbnail_url, c.date_added, "
-        "COUNT(v.video_id) AS video_count "
-        "FROM channels c LEFT JOIN videos v ON v.channel_id = c.channel_id"
-        + where_sql
-        + " GROUP BY c.channel_id"
-        + having_sql
-        + order_sql
-        + " LIMIT ? OFFSET ?"
-    )
-    params = [*params, page_size, (page - 1) * page_size]
-    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    sql = f"{CARD_SELECT}{filters} ORDER BY {col} IS NULL, {col} {sort_dir.upper()}, c.channel_name ASC"
+    params += [-1 if page_size is None else page_size, offset]
+    return [dict(r) for r in conn.execute(f"{sql} LIMIT ? OFFSET ?", params)]
 
 
-def count_channels(conn: sqlite3.Connection, *, search: str | None = None, has_videos: bool = False) -> int:
-    """Return the total channel count matching the search/has_videos filters."""
-    where_sql, params = _channel_where(search)
-    having_sql = " HAVING COUNT(v.video_id) > 0" if has_videos else ""
-    sql = (
-        "SELECT COUNT(*) FROM ("
-        "SELECT c.channel_id FROM channels c "
-        "LEFT JOIN videos v ON v.channel_id = c.channel_id"
-        + where_sql
-        + " GROUP BY c.channel_id"
-        + having_sql
-        + ")"
-    )
-    return conn.execute(sql, params).fetchone()[0]
+def count_channels(conn: sqlite3.Connection, *, search: str | None = None, has_videos: bool = False,
+                   starred: bool | None = None, archived: bool = False) -> int:
+    """How many channels `get_channels_page` would list on all its pages."""
+    filters, params = _channel_filters(search, has_videos, starred, archived)
+    return conn.execute(f"SELECT COUNT(*) FROM ({CARD_SELECT}{filters})", params).fetchone()[0]
+
+
+def set_channel_starred(conn: sqlite3.Connection, channel_id: str, value: bool) -> None:
+    conn.execute("UPDATE channels SET is_starred = ? WHERE channel_id = ?", (value, channel_id))
+    conn.commit()
+
+
+def archive_channel(conn: sqlite3.Connection, channel_id: str) -> None:
+    """Put a channel away. Its videos, and its star, are left as they are."""
+    conn.execute("UPDATE channels SET is_hidden = 1, date_hidden = ? WHERE channel_id = ?",
+                 (datetime.now(UTC).isoformat(), channel_id))
+    conn.commit()
+
+
+def restore_channel(conn: sqlite3.Connection, channel_id: str) -> None:
+    conn.execute("UPDATE channels SET is_hidden = 0, date_hidden = NULL WHERE channel_id = ?", (channel_id,))
+    conn.commit()
+
+
+def delete_channel(conn: sqlite3.Connection, channel_id: str) -> bool:
+    """Delete an archived channel for good; False, deleting nothing, if it isn't archived."""
+    deleted = conn.execute("DELETE FROM channels WHERE channel_id = ? AND is_hidden = 1", (channel_id,)).rowcount
+    conn.commit()
+    return deleted > 0
+
+
+def record_channel_opened(conn: sqlite3.Connection, channel_id: str) -> None:
+    conn.execute("UPDATE channels SET date_last_opened = ? WHERE channel_id = ?",
+                 (datetime.now(UTC).isoformat(), channel_id))
+    conn.commit()

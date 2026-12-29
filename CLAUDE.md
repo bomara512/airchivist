@@ -129,6 +129,23 @@ rename it to reflect the shared purpose before the second use lands.
   same response.
 - The same rule applies to JS handlers, template partials, and route names.
 
+## Start a new page or section from its closest existing one
+
+Before designing any UI, find the part of the app that does the most similar job and open it.
+Channels, videos and tags are the same kind of thing to the user: something they save, browse,
+star, archive and rediscover. A new part looks and behaves like its counterpart, on the same
+shared code, unless there is a reason not to.
+
+- Write in the design: "Closest existing: X. Same: … Different, and why: …", covering layout,
+  where the actions sit, collapsing and scrolling, empty and archived states, and the wording.
+  Ask the user about the differences, not about the resemblance.
+- Show the user a picture or a clickable demo beside the existing part before building. A text
+  sketch hides exactly this kind of mismatch.
+- On 2026-12-28 the channels design compared Explore with the Rediscover shelf, but only on how
+  often it refreshes. It was built as plain cards with buttons while Rediscover was a collapsible
+  carousel with icons over the pictures. The user had to point it out, and then point out that the
+  channel list should match the video list too.
+
 ## Use design tokens for colors, font sizes, and font weights — never new literals
 
 `webapp/static/style.css` defines the full color and type-scale system as CSS

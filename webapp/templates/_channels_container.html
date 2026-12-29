@@ -1,17 +1,10 @@
+{% if is_fragment %}<div id="channel-top" hx-swap-oob="true">{% include "_channels_top.html" %}</div>{% endif %}
 <div id="channel-grid" class="channel-grid">
-  {% for ch in channels %}
-  {% include "_channel_card.html" %}
+  {% for ch in channels %}{% with place="list" %}{% include "_channel_card.html" %}{% endwith %}
   {% else %}
-  <p class="empty">No channels found.</p>
+  {% if not channel_count %}<p class="empty">No channels found.</p>{% endif %}
   {% endfor %}
 </div>
 <div id="load-more">
-  {% if next_url %}
-  <button class="load-more-btn"
-          hx-get="{{ next_url }}&append=1"
-          hx-target="#channel-grid"
-          hx-swap="beforeend">
-    Load more
-  </button>
-  {% endif %}
+  {% include "_channels_more_button.html" %}
 </div>

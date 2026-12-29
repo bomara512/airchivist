@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from contextlib import closing
 
@@ -672,6 +673,27 @@ class TestApiAddNewVideo:
         assert resp.get_json()["status"] == "error"
 
 
+    @pytest.mark.parametrize("source_url, expected", [("u", ("SomeChannel", "@new")), (None, ("Old", "@old"))])
+    def test_keeps_a_bookmarked_channels_name_and_handle_current(self, client, monkeypatch, source_url, expected):
+        with sqlite3.connect(client.application.config["DATABASE"]) as conn:
+            conn.execute("INSERT INTO channels (channel_id, channel_name, channel_url, handle, source_url) "
+                         "VALUES ('UCnew1', 'Old', 'u', '@old', ?)", (source_url,))
+        conn.close()
+        meta = self._fake_meta()
+        meta.channel_handle = "@New"
+        monkeypatch.setattr("crawler.metadata_fetcher.fetch_metadata", lambda video_id, delay=0: meta)
+        client.post("/api/add", json={"url": meta.url})
+        for column, value in zip(("channel_name", "handle"), expected, strict=True):
+            assert _query_one(client, f"SELECT {column} FROM channels WHERE channel_id = ?", ("UCnew1",)) == value
+
+
+@pytest.mark.parametrize("path", ["/", "/channels"])
+def test_a_page_and_its_fragment_are_cached_apart(client, path):
+    """Otherwise Back can show the bare fragment htmx last fetched from the page's address."""
+    for headers in ({}, {"HX-Request": "true"}):
+        assert "HX-Request" in client.get(path, headers=headers).vary
+
+
 class TestApiAddHiddenVideo:
     def test_hidden_video_returns_hidden_status(self, client):
         client.post("/videos/aaaaaaaaaa1/hide")
@@ -1082,7 +1104,8 @@ class TestApiChannelAdd:
         client.post("/api/channel/add", json={"url": "https://www.youtube.com/user/addedchan"})
         meta.handle = "@addedchan"
         data = client.post("/api/channel/add", json={"url": "https://www.youtube.com/c/AddedChan"}).get_json()
-        assert data == {"status": "exists", "channel_name": "Added Chan"}
+        assert data == {"status": "exists", "channel_name": "Added Chan",
+                        "channel_url": "https://www.youtube.com/channel/UCadd777"}
         with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
             row = conn.execute("SELECT source_url, handle FROM channels WHERE channel_id = 'UCadd777'").fetchone()
         assert row == ("https://www.youtube.com/user/addedchan", "@addedchan")
@@ -1110,59 +1133,228 @@ class TestApiChannelAdd:
         assert "Access-Control-Allow-Origin" in resp.headers
 
 
+def _channels(client, *rows, videos=()):
+    """Add channels, bookmarked and named after their IDs unless a row says otherwise,
+    and videos given as (video_id, channel_id)."""
+    with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+        for row in rows:
+            cid = row["channel_id"]
+            row = {"channel_name": cid, "channel_url": f"https://www.youtube.com/channel/{cid}",
+                   "source_url": f"https://www.youtube.com/@{cid}", **row}
+            conn.execute(f"INSERT INTO channels ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", [*row.values()])
+        conn.executemany("INSERT INTO videos (video_id, url, title, channel_name, channel_id, date_added, fetch_status) "
+                         "VALUES (?, 'u', 'T', ?, ?, '2024-01-01', 'ok')", [(v, c, c) for v, c in videos])
+        conn.commit()
+
+
+def _cards(resp):
+    """{section: [channel IDs]}, in page order."""
+    found = {}
+    for cid, place in re.findall(r'data-channel-id="([^"]+)"[^>]*? data-place="([^"]+)"', resp.text, re.S):
+        found.setdefault(place, []).append(cid)
+    return found
+
+
+HTMX = {"HX-Request": "true"}
+
+
 class TestChannelsPage:
     def _seed(self, client):
-        conn = sqlite3.connect(client.application.config["DATABASE"])
-        conn.executescript(
-            """
-            INSERT INTO channels (channel_id, channel_name, channel_url, subscriber_count, fetch_status) VALUES
-              ('UCaaa', 'AlphaChan',   'https://youtube.com/channel/UCaaa', 1000, 'ok'),
-              ('UCbbb', 'BravoChan',   'https://youtube.com/channel/UCbbb', 5000, 'ok'),
-              ('UCccc', 'CharlieChan', 'https://youtube.com/channel/UCccc', NULL, 'ok');
-            INSERT INTO videos (video_id, url, title, channel_name, channel_id, date_added, fetch_status) VALUES
-              ('chrt000001', 'u', 'V1', 'AlphaChan', 'UCaaa', '2024-01-01', 'ok');
-            """
-        )
-        conn.commit()
-        conn.close()
+        _channels(client, {"channel_id": "UCalpha", "subscriber_count": 1000},
+                  {"channel_id": "UCbravo", "subscriber_count": 5000}, {"channel_id": "UCcharlie"},
+                  {"channel_id": "UCstarred", "is_starred": 1}, {"channel_id": "UCarchived", "is_hidden": 1},
+                  {"channel_id": "UCunbookmarked", "source_url": None}, videos=[("chrt000001", "UCalpha")])
 
-    def test_returns_200_and_lists_channels(self, client):
+    def test_shows_each_section(self, client):
         self._seed(client)
         resp = client.get("/channels")
-        assert resp.status_code == 200
-        body = resp.get_data(as_text=True)
-        assert "AlphaChan" in body and "CharlieChan" in body
+        cards = _cards(resp)
+        assert sorted(cards.pop("explore")) == ["UCalpha", "UCbravo", "UCcharlie"]
+        assert cards == {"starred": ["UCstarred"], "list": ["UCalpha", "UCbravo", "UCcharlie"]}
+        assert "Channels (4)" in resp.text
+        assert "Everything else" in resp.text
 
-    def test_has_videos_filter_hides_zero(self, client):
-        self._seed(client)
-        body = client.get("/channels?has_videos=1").get_data(as_text=True)
-        assert "AlphaChan" in body
-        assert "CharlieChan" not in body
+    def test_no_empty_sections(self, client):
+        text = client.get("/channels").text
+        assert "Channels (0)" in text and "No channels found" in text
+        assert not any(heading in text for heading in ("Explore", "Starred", "Everything else"))
 
-    def test_search_filters_by_name(self, client):
+    @pytest.mark.parametrize("query, found", [
+        ("has_videos=1", ["UCalpha"]), ("search=a", ["UCalpha", "UCbravo", "UCcharlie", "UCstarred"]),
+        ("search=starred", ["UCstarred"]),
+    ])
+    def test_a_search_is_one_list_of_results(self, client, query, found):
         self._seed(client)
-        body = client.get("/channels?search=alpha").get_data(as_text=True)
-        assert "AlphaChan" in body
-        assert "BravoChan" not in body
+        for headers in ({}, HTMX):
+            resp = client.get(f"/channels?{query}", headers=headers)
+            assert _cards(resp) == {"list": found}
+            assert f"Channels ({len(found)})" in resp.text
 
     def test_invalid_sort_returns_400(self, client):
-        self._seed(client)
         assert client.get("/channels?sort=bogus").status_code == 400
+        assert client.get("/channels?sort=date_hidden").status_code == 400
 
-    def test_append_fragment_omits_page_chrome(self, client):
+    def test_loading_more_never_repeats_a_starred_channel(self, client, monkeypatch):
+        monkeypatch.setattr("webapp.routes.PAGE_SIZE", 2)
         self._seed(client)
-        resp = client.get("/channels?append=1", headers={"HX-Request": "true"})
-        body = resp.get_data(as_text=True)
-        assert "AlphaChan" in body
-        assert "<!doctype html>" not in body.lower()
+        first = client.get("/channels?sort=channel_name")
+        assert "/channels?sort=channel_name&amp;append=1" in first.text
+        more = client.get("/channels?sort=channel_name&append=1&offset=2", headers=HTMX)
+        assert _cards(first)["list"] + _cards(more)["list"] == ["UCalpha", "UCbravo", "UCcharlie"]
+        assert "load-more-btn" in first.text and "load-more-btn" not in more.text
+        assert set(_cards(more)) == {"list"} and "<!doctype html>" not in more.text.lower()
 
-    def test_out_of_range_page_shows_the_last_page_not_an_empty_grid(self, client):
-        """This route clamps the page *before* querying, unlike `/` and `/hidden`,
-        which query with the raw page and clamp only for display. Pinning it
-        because the shared pagination helper makes the difference easy to erase."""
+    def test_loading_more_after_archiving_skips_nothing(self, client, monkeypatch):
+        monkeypatch.setattr("webapp.routes.PAGE_SIZE", 2)
         self._seed(client)
-        body = client.get("/channels?page=99").get_data(as_text=True)
-        assert "AlphaChan" in body
+        client.get("/channels?sort=channel_name")
+        client.post("/api/channel/hide", json={"url": "https://www.youtube.com/channel/UCalpha"})
+        more = client.get("/channels?sort=channel_name&append=1&offset=1", headers=HTMX)
+        assert _cards(more)["list"] == ["UCcharlie"]
+
+    @pytest.mark.parametrize("offset, found", [("-5", 3), ("nope", 3), ("99999999999999999999", 0)])
+    def test_an_odd_offset_does_no_harm(self, client, offset, found):
+        self._seed(client)
+        resp = client.get(f"/channels?append=1&offset={offset}", headers=HTMX)
+        assert len(_cards(resp).get("list", [])) == found
+
+    def test_changing_the_list_updates_the_sections_above_it(self, client):
+        self._seed(client)
+        text = client.get("/channels?sort=channel_name", headers=HTMX).text
+        assert '<div id="channel-top" hx-swap-oob="true">' in text
+        assert text.count('id="channel-top"') == 1 == client.get("/channels").text.count('id="channel-top"')
+
+    def test_the_top_can_be_loaded_alone(self, client):
+        self._seed(client)
+        assert set(_cards(client.get("/channels?part=top", headers=HTMX))) == {"explore", "starred"}
+
+    def test_pictures_are_asked_for_without_naming_this_page(self, client):
+        """Google answers 429 when the request says it came from localhost."""
+        _channels(client, *({"channel_id": f"UC{i}"} for i in range(8)))
+        with sqlite3.connect(client.application.config["DATABASE"]) as conn:
+            conn.execute("UPDATE channels SET thumbnail_url = 'https://img.example/a'")
+        conn.close()
+        pictures = re.findall(r'<img[^>]*img\.example[^>]*>', client.get("/channels").text)
+        assert len(set(pictures)) == 4  # two on each card, in the list and in Explore
+        assert all('referrerpolicy="no-referrer"' in p for p in pictures)
+
+    def test_an_opened_channel_leaves_explore_on_the_next_full_load_only(self, client):
+        _channels(client, *({"channel_id": f"UC{i}"} for i in range(8)))
+        chosen = _cards(client.get("/channels"))["explore"]
+        client.get(f"/channels/{chosen[0]}/visit")
+        for query in ("part=top", "sort=channel_name"):
+            assert _cards(client.get(f"/channels?{query}", headers=HTMX))["explore"] == chosen
+        assert chosen[0] not in _cards(client.get("/channels"))["explore"]
+
+    def test_refresh_replaces_the_six(self, client):
+        _channels(client, *({"channel_id": f"UC{i:02}"} for i in range(12)))
+        before = _cards(client.get("/channels"))["explore"]
+        assert client.post(f"/channels/{before[0]}/explore/remove").status_code == 204
+        before = _cards(client.get("/channels"))["explore"]
+        assert client.post("/channels/explore/refresh").status_code == 204
+        assert not set(before) & set(_cards(client.get("/channels"))["explore"])
+
+    def test_saved_videos_link_uses_the_name_they_were_saved_under(self, client):
+        _channels(client, {"channel_id": "UCa", "channel_name": "New & Shiny"}, videos=[("chrt000001", "UCa")])
+        text = client.get("/channels").text
+        assert 'href="/?channel=UCa">1 saved video<' in text
+        assert "New &amp; Shiny" in text
+
+    def test_no_saved_videos_no_link(self, client):
+        _channels(client, {"channel_id": "UCa"})
+        assert "saved video<" not in client.get("/channels").text.replace("Has saved videos", "")
+
+    def test_archived_page(self, client):
+        assert "No archived channels" in client.get("/channels/archived").text
+        assert "/channels/archived" not in client.get("/channels").text
+        _channels(client, {"channel_id": "UCold", "is_hidden": 1, "date_hidden": "2024-01-01T00:00:00+00:00"},
+                  {"channel_id": "UCnew", "is_hidden": 1, "date_hidden": "2025-01-01T00:00:00+00:00"},
+                  {"channel_id": "UCkept"})
+        resp = client.get("/channels/archived")
+        assert _cards(resp) == {"archived": ["UCnew", "UCold"]}
+        assert 'data-act="restore"' in resp.text and 'data-act="delete"' in resp.text
+        assert 'data-act="star"' not in resp.text
+        assert "/channels/archived" in client.get("/channels").text
+
+    def test_archived_page_has_pages(self, client, monkeypatch):
+        monkeypatch.setattr("webapp.routes.PAGE_SIZE", 1)
+        _channels(client, {"channel_id": "UCa", "is_hidden": 1}, {"channel_id": "UCb", "is_hidden": 1})
+        assert "page=2" in client.get("/channels/archived").text
+        assert _cards(client.get("/channels/archived?page=2")) == {"archived": ["UCb"]}
+
+
+class TestChannelVisit:
+    def test_opens_it_on_youtube_and_records_it(self, client):
+        _channels(client, {"channel_id": "UCa"})
+        resp = client.get("/channels/UCa/visit")
+        assert (resp.status_code, resp.location) == (302, "https://www.youtube.com/channel/UCa")
+        assert _query_one(client, "SELECT date_last_opened FROM channels")
+
+    def test_a_link_on_another_site_is_not_recorded(self, client):
+        _channels(client, {"channel_id": "UCa"})
+        resp = client.get("/channels/UCa/visit", headers={
+            "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"})
+        assert resp.status_code == 302
+        assert _query_one(client, "SELECT date_last_opened FROM channels") is None
+
+    def test_unknown_channel(self, client):
+        assert client.get("/channels/UCnone/visit").status_code == 404
+
+
+class TestChannelActions:
+    URL = "https://www.youtube.com/@UCa"
+    NAMED = {"channel_name": "UCa", "channel_url": "https://www.youtube.com/channel/UCa"}
+    ACTIONS = ("star/add", "star/remove", "star/status", "hide", "unhide", "delete")
+
+    def _post(self, client, action, url=URL):
+        return client.post(f"/api/channel/{action}", json={"url": url})
+
+    def test_star(self, client):
+        _channels(client, {"channel_id": "UCa"})
+        assert self._post(client, "star/status").json == {"is_starred": False}
+        assert self._post(client, "star/add").json == {"status": "added"}
+        assert self._post(client, "star/status").json == {"is_starred": True}
+        assert self._post(client, "star/remove").json == {"status": "removed"}
+        assert _query_one(client, "SELECT is_starred FROM channels") == 0
+
+    def test_archive_restore_delete(self, client):
+        _channels(client, {"channel_id": "UCa"}, videos=[("chrt000001", "UCa")])
+        assert self._post(client, "hide").json == {"status": "hidden", **self.NAMED}
+        assert client.get("/api/channel/status", query_string={"url": self.URL}).json == \
+            {"status": "hidden", **self.NAMED}
+        assert self._post(client, "unhide").json == {"status": "exists", **self.NAMED}
+        refused = self._post(client, "delete")
+        assert (refused.status_code, refused.json["error"]) == (409, "Archive the channel before deleting it")
+        self._post(client, "hide")
+        assert self._post(client, "delete").json == {"status": "removed"}
+        assert _query_one(client, "SELECT COUNT(*) FROM channels") == 0
+        assert _query_one(client, "SELECT is_hidden FROM videos WHERE video_id = 'chrt000001'") == 0
+
+    @pytest.mark.parametrize("action", ACTIONS)
+    def test_answers_for_a_wrong_or_unknown_address(self, client, action):
+        _channels(client, {"channel_id": "UCa", "source_url": None})
+        wrong = self._post(client, action, "https://example.com/foo")
+        assert (wrong.status_code, wrong.json["error"]) == (400, "Not a YouTube channel URL")
+        for url in (self.URL, "https://www.youtube.com/channel/UCa"):  # known, but not bookmarked
+            unknown = self._post(client, action, url)
+            assert (unknown.status_code, unknown.json["error"]) == (404, "Channel not found")
+            assert "Access-Control-Allow-Origin" in unknown.headers
+
+    @pytest.mark.parametrize("action", ACTIONS)
+    def test_options_preflight(self, client, action):
+        resp = client.options(f"/api/channel/{action}")
+        assert resp.status_code == 204 and "Access-Control-Allow-Origin" in resp.headers
+
+    @pytest.mark.parametrize("url", [URL, "https://www.youtube.com/user/another"])
+    def test_adding_an_archived_channel_says_so_and_leaves_it(self, client, monkeypatch, url):
+        """The second address is only recognized once the fetch has resolved its ID."""
+        _channels(client, {"channel_id": "UCa", "is_hidden": 1})
+        meta = ChannelMetadata(channel_id="UCa", channel_name="UCa",
+                               channel_url="https://www.youtube.com/channel/UCa", fetch_status=FetchStatus.OK)
+        monkeypatch.setattr("crawler.metadata_fetcher.fetch_channel_metadata", lambda url, delay=0: meta)
+        resp = client.post("/api/channel/add", json={"url": url})
+        assert resp.json == {"status": "hidden", **self.NAMED}
+        assert _query_one(client, "SELECT is_hidden FROM channels") == 1
 
 
 class TestVideoMutationRoutes404:

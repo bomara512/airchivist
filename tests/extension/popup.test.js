@@ -516,7 +516,7 @@ describe('doAddChannel', () => {
 
   test('an already-bookmarked channel says so, without a second browser bookmark', async () => {
     // The server resolved this page to a channel already bookmarked in Airchivist
-    // under another address. Say "Already tracked", as the status check does, so a
+    // under another address. Say "Already saved", as the status check does, so a
     // click that changes nothing doesn't read like a fresh add.
     global.fetch = mockFetchRouter([
       ['/api/channel/add', () => jsonResponse({ status: 'exists', channel_name: 'Some Channel' })],
@@ -524,7 +524,7 @@ describe('doAddChannel', () => {
     await popup.doAddChannel(airchivistUrl, channelUrl, 'Tab Title');
     const body = document.getElementById('root').innerHTML;
     expect(body).toContain('status success');
-    expect(body).toContain('Already tracked: Some Channel');
+    expect(body).toContain('Already saved: Some Channel');
     expect(global.browser.bookmarks.create).not.toHaveBeenCalled();
   });
 
@@ -535,6 +535,16 @@ describe('doAddChannel', () => {
     const body = document.getElementById('root').innerHTML;
     expect(body).toContain('status error');
     expect(body).toContain('Airchivist unreachable');
+  });
+
+  test('an archived channel offers to restore it, without a browser bookmark', async () => {
+    global.fetch = mockFetchRouter([
+      ['/api/channel/add', () => jsonResponse({ status: 'hidden', channel_name: 'Some Channel' })],
+    ]);
+    await popup.doAddChannel(airchivistUrl, channelUrl, 'Tab Title');
+    expect(document.getElementById('root').textContent).toContain('Archived: Some Channel');
+    expect(document.getElementById('btn-restore-channel')).toBeTruthy();
+    expect(global.browser.bookmarks.create).not.toHaveBeenCalled();
   });
 
   test('escapes a channel name containing markup', async () => {
@@ -754,7 +764,62 @@ describe('renderChannelState', () => {
     root = document.getElementById('root');
   });
 
-  test('exists reports the tracked channel name', () => {
+  const SAVED = 'https://www.youtube.com/channel/UCsaved';
+  const sent = () => global.fetch.mock.calls.map(([url, opts]) =>
+    [url.replace(airchivistUrl, ''), JSON.parse(opts.body).url]);
+  const rootText = () => root.textContent.trim();
+
+  test('a saved channel shows whether it is starred, and changes it', async () => {
+    global.fetch = mockFetchRouter([
+      ['/api/channel/star/status', () => jsonResponse({ is_starred: true })],
+      ['/api/channel/star/remove', () => jsonResponse({ status: 'removed' })],
+    ]);
+    popup.renderChannelState(root, airchivistUrl, channelUrl, 'T',
+      { status: 'exists', channel_name: 'C', channel_url: SAVED });
+    const star = document.getElementById('chk-star');
+    expect(star.disabled).toBe(true);
+    await flushPromises();
+    expect([star.disabled, star.checked]).toEqual([false, true]);
+    star.click();
+    await flushPromises();
+    expect(star.checked).toBe(false);
+    expect(sent()).toEqual([['/api/channel/star/status', SAVED], ['/api/channel/star/remove', SAVED]]);
+  });
+
+  test.each([
+    ['exists', 'btn-archive-channel', 'hide', 'Archived: C'],
+    ['hidden', 'btn-restore-channel', 'unhide', 'Restored'],
+    ['hidden', 'btn-delete-channel', 'delete', 'Deleted'],
+  ])('%s: %s', async (status, button, path, says) => {
+    const press = async answer => {
+      global.fetch = mockFetchRouter([
+        ['/api/channel/star/status', () => jsonResponse({ is_starred: false })],
+        [`/api/channel/${path}`, answer],
+      ]);
+      popup.renderChannelState(root, airchivistUrl, channelUrl, 'T',
+        { status, channel_name: 'C', channel_url: SAVED });
+      expect(rootText()).toContain('C');
+      document.getElementById(button).click();
+      await flushPromises();
+      if (path !== 'delete') return;
+      expect(sent()).toEqual([]);  // the first click only asks
+      expect(rootText()).toContain('Click again to delete');
+      document.getElementById(button).click();
+      await flushPromises();
+    };
+    await press(() => jsonResponse({ status: 'error', error: 'Channel not found' }));
+    expect(rootText()).toContain('Channel not found');
+    expect(window.close).not.toHaveBeenCalled();
+    await press(() => Promise.reject(new Error('down')));
+    expect(rootText()).toContain('unreachable');
+    await press(() => jsonResponse({ status: 'ok' }));
+    expect(rootText()).toContain(says);
+    expect(sent().at(-1)).toEqual([`/api/channel/${path}`, SAVED]);
+    jest.advanceTimersByTime(1500);
+    expect(window.close).toHaveBeenCalled();
+  });
+
+  test('exists reports the saved channel name', () => {
     popup.renderChannelState(root, airchivistUrl, channelUrl, 'T', {
       status: 'exists', channel_name: 'Some Channel',
     });

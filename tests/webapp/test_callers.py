@@ -65,6 +65,9 @@ OPEN = {  # route -> who besides our own pages may use it
     "/api/watch-later/status": {EXTENSION}, "/api/favorite/add": {EXTENSION},
     "/api/favorite/remove": {EXTENSION}, "/api/favorite/status": {EXTENSION},
     "/videos/<video_id>/unhide": {EXTENSION}, "/videos/<video_id>/delete": {EXTENSION},
+    "/api/channel/star/add": {EXTENSION}, "/api/channel/star/remove": {EXTENSION},
+    "/api/channel/star/status": {EXTENSION}, "/api/channel/hide": {EXTENSION},
+    "/api/channel/unhide": {EXTENSION}, "/api/channel/delete": {EXTENSION},
 }
 ORIGINS = {
     Caller.OWN_PAGE: "http://localhost", EXTENSION: EXTENSION_ORIGIN, YOUTUBE: "https://www.youtube.com",
@@ -109,7 +112,7 @@ def test_who_may_change_things(anyone, caller):
     rules = _changing_rules(anyone.application)
     assert len(rules) > 30
     for rule in rules:
-        path = rule.replace("<video_id>", "aaaaaaaaaa1").replace("<int:tag_id>", "1").replace("<int:group_id>", "1")
+        path = rule.replace("<video_id>", "aaaaaaaaaa1").replace("<channel_id>", "UCa").replace("<int:tag_id>", "1").replace("<int:group_id>", "1")
         assert "<" not in path, rule
         before = _contents(anyone)
         resp = anyone.post(path, json=VIDEO, headers=_from(ORIGINS[caller]))
@@ -140,7 +143,7 @@ def test_cors_names_the_caller(anyone):
                  anyone.options("/api/favorite/status", headers=headers)):
         assert resp.status_code in (200, 204)
         assert resp.headers["Access-Control-Allow-Origin"] == EXTENSION_ORIGIN
-        assert resp.headers["Vary"] == "Origin"
+        assert "Origin" in resp.vary
 
 
 @pytest.mark.parametrize("path, caller", [

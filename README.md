@@ -22,7 +22,7 @@ Expect the commit history and docs to reflect this ongoing learning process.
 - Tagging: sort the tags YouTube gives your videos into your own, in groups, with optional AI suggestions; tags you set on a video by hand always stick
 - Watch Later queue with drag-to-reorder
 - Rediscover shelf — resurfaces videos you've forgotten about
-- Channel tracking, separate from individual videos
+- Channels you choose to keep: star the ones you know, and Explore the ones you forgot
 - Firefox extension for one-click saving and status badges on YouTube itself
 
 ## Screenshots with sample data loaded

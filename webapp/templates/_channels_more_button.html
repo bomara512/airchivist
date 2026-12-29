@@ -1,0 +1,9 @@
+{% if more_url %}
+<button class="load-more-btn"
+        hx-get="{{ more_url }}"
+        hx-vals='js:{offset: document.querySelectorAll("#channel-grid .channel-card").length}'
+        hx-target="#channel-grid"
+        hx-swap="beforeend">
+  Load more
+</button>
+{% endif %}

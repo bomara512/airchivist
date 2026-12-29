@@ -8,6 +8,7 @@ from webapp.db import (
     add_alias,
     add_canonical_to_group,
     add_video_tag,
+    archive_channel,
     collapse_case_variants,
     count_channels,
     count_videos,
@@ -15,8 +16,8 @@ from webapp.db import (
     create_tag,
     create_tag_group,
     delete_alias,
+    delete_channel,
     delete_tag,
-    get_all_channels,
     get_all_tags,
     get_all_videos,
     get_bookmarked_channel,
@@ -36,11 +37,15 @@ from webapp.db import (
     init_webapp_tables,
     link_youtube_tag,
     merge_tags,
+    record_channel_opened,
     record_visit,
     remove_video_tag,
+    restore_channel,
+    set_channel_starred,
     set_watched,
     upsert_channel,
 )
+from webapp.timeutil import as_utc
 
 
 class TestGetAllVideos:
@@ -374,9 +379,10 @@ class TestGetStats:
         assert stats["total_videos"] == 4
 
     def test_returns_total_channels(self, db_conn):
-        # counts channels with at least one visible video (GuitarChannel + ThaiCooking)
-        stats = get_stats(db_conn)
-        assert stats["total_channels"] == 2
+        assert get_stats(db_conn)["total_channels"] == 0  # saving videos adds none
+        _keep(db_conn, "UCa", "UCb")
+        archive_channel(db_conn, "UCb")
+        assert get_stats(db_conn)["total_channels"] == count_channels(db_conn) == 1
 
     def test_returns_fetch_errors(self, db_conn):
         stats = get_stats(db_conn)
@@ -1025,31 +1031,6 @@ def _seed_channel(conn, channel_id="UCtest123", channel_name="Test Channel",
     conn.commit()
 
 
-class TestGetAllChannelsEntity:
-    def test_returns_list_of_dicts(self, db_conn):
-        _seed_channel(db_conn)
-        channels = get_all_channels(db_conn)
-        assert isinstance(channels, list)
-        assert isinstance(channels[0], dict)
-
-    def test_returns_expected_channel(self, db_conn):
-        _seed_channel(db_conn, channel_id="UCabc", channel_name="My Channel")
-        channels = get_all_channels(db_conn)
-        names = [c["channel_name"] for c in channels]
-        assert "My Channel" in names
-
-    def test_returns_empty_list_when_no_channels(self, db_conn):
-        channels = get_all_channels(db_conn)
-        assert channels == []
-
-    def test_ordered_by_channel_name(self, db_conn):
-        _seed_channel(db_conn, channel_id="UCzzz", channel_name="Zebra")
-        _seed_channel(db_conn, channel_id="UCaaa", channel_name="Alpha")
-        channels = get_all_channels(db_conn)
-        assert channels[0]["channel_name"] == "Alpha"
-        assert channels[1]["channel_name"] == "Zebra"
-
-
 class TestGetChannel:
     def test_returns_dict_for_existing_channel(self, db_conn):
         _seed_channel(db_conn, channel_id="UCabc")
@@ -1202,10 +1183,10 @@ class TestGetChannelsPage:
     def _seed(self, conn):
         conn.executescript(
             """
-            INSERT INTO channels (channel_id, channel_name, channel_url, subscriber_count, fetch_status) VALUES
-              ('UCaaa', 'Alpha',   'https://youtube.com/channel/UCaaa', 1000, 'ok'),
-              ('UCbbb', 'Bravo',   'https://youtube.com/channel/UCbbb', 5000, 'ok'),
-              ('UCccc', 'Charlie', 'https://youtube.com/channel/UCccc', NULL, 'ok');
+            INSERT INTO channels (channel_id, channel_name, channel_url, subscriber_count, source_url) VALUES
+              ('UCaaa', 'Alpha',   'https://youtube.com/channel/UCaaa', 1000, 'a'),
+              ('UCbbb', 'Bravo',   'https://youtube.com/channel/UCbbb', 5000, 'b'),
+              ('UCccc', 'Charlie', 'https://youtube.com/channel/UCccc', NULL, 'c');
             INSERT INTO videos (video_id, url, title, channel_name, channel_id, date_added, fetch_status) VALUES
               ('chvid00001', 'u', 'V1', 'Alpha', 'UCaaa', '2024-01-01', 'ok'),
               ('chvid00002', 'u', 'V2', 'Alpha', 'UCaaa', '2024-01-02', 'ok'),
@@ -1261,8 +1242,8 @@ class TestGetChannelsPage:
 
     def test_pagination(self, db_conn):
         self._seed(db_conn)
-        page1 = get_channels_page(db_conn, sort_by="channel_name", sort_dir="asc", page=1, page_size=2)
-        page2 = get_channels_page(db_conn, sort_by="channel_name", sort_dir="asc", page=2, page_size=2)
+        page1 = get_channels_page(db_conn, sort_by="channel_name", sort_dir="asc", page_size=2)
+        page2 = get_channels_page(db_conn, sort_by="channel_name", sort_dir="asc", offset=2, page_size=2)
         assert [r["channel_id"] for r in page1] == ["UCaaa", "UCbbb"]
         assert [r["channel_id"] for r in page2] == ["UCccc"]
 
@@ -1282,6 +1263,142 @@ class TestCountChannels:
     def test_counts_search(self, db_conn):
         self._seed(db_conn)
         assert count_channels(db_conn, search="alp") == 1
+
+
+def _keep(conn, *ids, **columns):
+    """Bookmarked channels, each named after its ID."""
+    for cid in ids:
+        row = {"channel_id": cid, "channel_name": cid, "channel_url": f"https://www.youtube.com/channel/{cid}",
+               "source_url": f"https://www.youtube.com/@{cid}", **columns}
+        conn.execute(f"INSERT INTO channels ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", [*row.values()])
+    conn.commit()
+
+
+def _save_video(conn, video_id, channel_id, **columns):
+    row = {"video_id": video_id, "url": "u", "title": video_id, "channel_id": channel_id,
+           "channel_name": channel_id, "date_added": "2024-01-01", "fetch_status": "ok", **columns}
+    conn.execute(f"INSERT INTO videos ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", [*row.values()])
+    conn.commit()
+
+
+def _videos(conn):
+    return [tuple(r) for r in conn.execute("SELECT * FROM videos ORDER BY id")]
+
+
+class TestKeptChannels:
+    def _ids(self, conn, **filters):
+        rows = get_channels_page(conn, sort_by="channel_name", sort_dir="asc", **filters)
+        assert count_channels(conn, **filters) == len(rows)
+        return [r["channel_id"] for r in rows]
+
+    def test_lists_only_bookmarked_channels(self, db_conn):
+        _keep(db_conn, "UCkept")
+        _keep(db_conn, "UCother", source_url=None)
+        assert self._ids(db_conn) == ["UCkept"]
+
+    def test_starred_and_archived_channels_have_their_own_lists(self, db_conn):
+        _keep(db_conn, "UCa", "UCb", "UCc", "UCd")
+        set_channel_starred(db_conn, "UCb", True)
+        set_channel_starred(db_conn, "UCc", True)
+        archive_channel(db_conn, "UCc")
+        assert self._ids(db_conn) == ["UCa", "UCb", "UCd"]
+        assert self._ids(db_conn, starred=True) == ["UCb"]
+        assert self._ids(db_conn, starred=False) == ["UCa", "UCd"]
+        assert self._ids(db_conn, archived=True) == ["UCc"]
+        set_channel_starred(db_conn, "UCb", False)
+        assert self._ids(db_conn, starred=True) == []
+
+    def test_counts_the_videos_the_library_would_list(self, db_conn):
+        _keep(db_conn, "UCa", "UCb")
+        _save_video(db_conn, "v1", "UCa")
+        _save_video(db_conn, "v2", "UCa", is_hidden=1)
+        _save_video(db_conn, "v3", "UCa", fetch_status="deleted")
+        _save_video(db_conn, "v4", "UCb", is_hidden=1)
+        rows = get_channels_page(db_conn)
+        assert [(r["channel_id"], r["video_count"]) for r in rows] == [("UCa", 1), ("UCb", 0)]
+        assert self._ids(db_conn, has_videos=True) == ["UCa"]
+
+    def test_knows_the_name_its_videos_were_saved_under(self, db_conn):
+        _keep(db_conn, "UCa", channel_name="New Name")
+        _save_video(db_conn, "v1", "UCa", channel_name="Old Name")
+        assert get_channels_page(db_conn)[0]["videos_channel_name"] == "Old Name"
+
+    def test_a_renamed_channels_link_finds_all_its_videos(self, db_conn):
+        """New saves carry the new name before a refresh reaches the older videos."""
+        _keep(db_conn, "UCa", channel_name="New Name")
+        for video_id, name in (("v1", "Old Name"), ("v2", "New Name"), ("v3", "Old Name")):
+            _save_video(db_conn, video_id, "UCa", channel_name=name)
+        _save_video(db_conn, "v4", "UCb", channel_name="Someone Else")
+        card = get_channels_page(db_conn, search="New")[0]
+        assert card["video_count"] == 3
+        for name in (card["videos_channel_name"], "Old Name", "New Name"):
+            assert {v["video_id"] for v in get_all_videos(db_conn, channel=name)} == {"v1", "v2", "v3"}
+            assert count_videos(db_conn, channel=name) == 3
+
+    def test_a_name_still_finds_videos_with_no_channel_id(self, db_conn):
+        for video_id, channel_id, name in (("v1", None, "A"), ("v2", "", "A"), ("v3", "", "B"), ("v4", None, "B")):
+            _save_video(db_conn, video_id, channel_id, channel_name=name)
+        assert {v["video_id"] for v in get_all_videos(db_conn, channel="A")} == {"v1", "v2"}
+
+    def test_page_size_none_returns_everything(self, db_conn):
+        _keep(db_conn, *(f"UC{i}" for i in range(5)))
+        assert len(get_channels_page(db_conn, page_size=None)) == 5
+
+    def test_restoring_puts_a_channel_back_as_it_was(self, db_conn):
+        _keep(db_conn, "UCa")
+        _save_video(db_conn, "v1", "UCa")
+        set_channel_starred(db_conn, "UCa", True)
+        before, videos = get_channel(db_conn, "UCa"), _videos(db_conn)
+        archive_channel(db_conn, "UCa")
+        archived = db_conn.execute("SELECT is_hidden, date_hidden FROM channels").fetchone()
+        assert archived["is_hidden"] == 1 and archived["date_hidden"]
+        restore_channel(db_conn, "UCa")
+        assert get_channel(db_conn, "UCa") == before
+        assert db_conn.execute("SELECT date_hidden FROM channels").fetchone()[0] is None
+        assert _videos(db_conn) == videos
+
+    def test_only_an_archived_channel_can_be_deleted(self, db_conn):
+        _keep(db_conn, "UCa")
+        _save_video(db_conn, "v1", "UCa")
+        videos = _videos(db_conn)
+        assert delete_channel(db_conn, "UCa") is False
+        assert get_channel(db_conn, "UCa")
+        archive_channel(db_conn, "UCa")
+        assert delete_channel(db_conn, "UCa") is True
+        assert get_channel(db_conn, "UCa") is None
+        assert _videos(db_conn) == videos
+
+    def test_fetching_a_channel_again_keeps_what_the_user_chose(self, db_conn):
+        _keep(db_conn, "UCa", date_added="2021-03-04")
+        set_channel_starred(db_conn, "UCa", True)
+        archive_channel(db_conn, "UCa")
+        meta = ChannelMetadata(channel_id="UCa", channel_name="A", channel_url="u")
+        upsert_channel(db_conn, meta, source_url="https://www.youtube.com/@other")
+        row = get_bookmarked_channel(db_conn, "u") or get_channel(db_conn, "UCa")
+        assert (row["is_starred"], row["is_hidden"], row["date_added"]) == (1, 1, "2021-03-04")
+
+    def test_bookmarking_a_channel_that_was_only_known_dates_it_today(self, db_conn):
+        _keep(db_conn, "UCa", source_url=None, date_added="2020-01-01")
+        upsert_channel(db_conn, ChannelMetadata(channel_id="UCa", channel_name="A", channel_url="u"),
+                       source_url="https://www.youtube.com/@a")
+        assert get_channel(db_conn, "UCa")["date_added"] == db_conn.execute("SELECT date('now')").fetchone()[0]
+
+    def test_records_when_it_was_opened(self, db_conn):
+        _keep(db_conn, "UCa")
+        record_channel_opened(db_conn, "UCa")
+        assert as_utc(get_channels_page(db_conn)[0]["date_last_opened"])
+
+    def test_an_older_database_gains_the_columns_and_keeps_its_rows(self, db_conn, tmp_path):
+        new = ("is_starred", "is_hidden", "date_hidden", "date_last_opened", "date_last_explored", "explore_since")
+        _keep(db_conn, "UCa", description="kept")
+        for column in new:
+            db_conn.execute(f"ALTER TABLE channels DROP COLUMN {column}")
+        db_conn.commit()
+        before = dict(db_conn.execute("SELECT * FROM channels").fetchone())
+        for _ in range(2):
+            init_webapp_tables(str(tmp_path / "test.db"))
+            after = dict(db_conn.execute("SELECT * FROM channels").fetchone())
+            assert after == {**before, **dict.fromkeys(new), "is_starred": 0, "is_hidden": 0}
 
 
 class TestSetWatched:

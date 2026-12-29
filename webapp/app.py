@@ -22,6 +22,13 @@ def create_app(db_path: str, host: str = "localhost") -> Flask:
     app.before_request(refuse_other_websites)
     app.after_request(refuse_framing)
 
+    @app.after_request
+    def cache_fragments_apart(response):
+        """htmx fetches fragments from pages' own addresses. Without this, Back could show one."""
+        if response.mimetype == "text/html":
+            response.vary.add("HX-Request")
+        return response
+
     @app.before_request
     def open_db():
         g.db = sqlite3.connect(app.config["DATABASE"])
@@ -67,6 +74,7 @@ def create_app(db_path: str, host: str = "localhost") -> Flask:
     app.jinja_env.filters["view_count"] = _filters.format_view_count
     app.jinja_env.filters["date"] = _filters.format_date
     app.jinja_env.filters["duration"] = _filters.format_duration
+    app.jinja_env.filters["card_picture"] = _filters.card_picture
     app.jinja_env.filters["shelf_reason"] = _filters.shelf_reason
 
     return app

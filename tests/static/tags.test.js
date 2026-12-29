@@ -262,8 +262,8 @@ describe('undo and failure', () => {
   test('a refused undo says why', async () => {
     key('Enter'); await tick();
     reply('/tags/undo', refusal("Can't undo that: it has changed since"));
-    await click(button('Undo', $('.tag-notice')));
-    expect($('.tag-notice').textContent).toContain('changed since');
+    await click(button('Undo', $('.action-notice')));
+    expect($('.action-notice').textContent).toContain('changed since');
   });
 
   test.each([
@@ -273,8 +273,8 @@ describe('undo and failure', () => {
     reply('/tags/act', make());
     key('Enter'); await tick();
     expect(rowNames()).toEqual(['riffs', 'chords', 'solo', 'live']);
-    expect($('.tag-notice').textContent).toContain(text);
-    expect(button('Undo', $('.tag-notice'))).toBeUndefined();
+    expect($('.action-notice').textContent).toContain(text);
+    expect(button('Undo', $('.action-notice'))).toBeUndefined();
   });
 });
 
@@ -535,7 +535,7 @@ describe('getting around', () => {
     reply('/tags/99/list', refusal('That Tag no longer exists', 404));
     await start(makeData(), '/tags?tag=99');
     expect(rowNames()).toContain('riffs');
-    expect($('.tag-notice').textContent).toContain('no longer exists');
+    expect($('.action-notice').textContent).toContain('no longer exists');
   });
 
   test('Ignored can be un-ignored', async () => {
@@ -583,7 +583,7 @@ describe('the AI', () => {
     reply('/tags/groups/suggest', { moved: 1, undo: { moves: [] } });
     await click(button('Suggest groups'));
     expect(posts('/tags/groups/suggest')).toHaveLength(1);
-    expect($('.tag-notice').textContent).toContain('1 Tag');
+    expect($('.action-notice').textContent).toContain('1 Tag');
   });
 
   test('can’t be asked twice at once, and a failure is explained', async () => {
@@ -593,7 +593,7 @@ describe('the AI', () => {
     await click(button('Suggest Tags'));
     expect(button('Asking').disabled).toBe(true);
     fail(); await tick();
-    expect($('.tag-notice').textContent).toContain('reach the AI');
+    expect($('.action-notice').textContent).toContain('reach the AI');
     expect(button('Suggest Tags').disabled).toBe(false);
   });
 
@@ -635,7 +635,7 @@ describe('the videos of a Tag', () => {
     reply('/tags/act', { names: [], changed: 3, tag_id: 1, undo: { edits: 1 } });
     await click(button('Remove music', $('.tag-video-bar')));
     expect(posts('/tags/act')[0].body).toEqual({ action: 'remove_from_videos', tag_id: 1, videos: ['v1', 'v2', 'v3'] });
-    expect($('.tag-notice').textContent).toContain('Removed music from 3 videos');
+    expect($('.action-notice').textContent).toContain('Removed music from 3 videos');
     expect(bar()).toBe('');
     key('u'); await tick0();
     expect(posts('/tags/undo')[0].body).toEqual({ undo: { edits: 1 } });
@@ -727,7 +727,7 @@ describe('the videos of a Tag', () => {
     await click(button('Remove music', $('.tag-video-bar')));
     await click($('[data-tag="2"]'));
     finish(); await tick0();
-    expect($('.tag-notice').textContent).toContain('Removed music from 1 video');
+    expect($('.action-notice').textContent).toContain('Removed music from 1 video');
   });
 
   test('without a Tag open there is nothing to tick', async () => {
@@ -752,10 +752,10 @@ describe('excluding and ignoring', () => {
     }));
     await both();
     await click(button('Exclude', $('.tag-bulk')));
-    expect($('.tag-notice').textContent).toContain('“guitar” is back in Unsorted');
+    expect($('.action-notice').textContent).toContain('“guitar” is back in Unsorted');
     await click(button('Ignore it too'));
     expect(posts('/tags/act')[1].body).toEqual({ action: 'ignore', names: ['guitar'], seen: { guitar: seenOut } });
-    expect($('.tag-notice').textContent).toContain('excludes “guitar” and “bass”. “guitar” is ignored.');
+    expect($('.action-notice').textContent).toContain('excludes “guitar” and “bass”. “guitar” is ignored.');
     key('u'); await tick0();
     expect(posts('/tags/undo')[0].body.undo).toEqual({ before: { guitar: 1, bass: 1 }, after: { guitar: 3, bass: 2 } });
   });
@@ -763,7 +763,7 @@ describe('excluding and ignoring', () => {
   test('nothing is offered when another Tag still has it', async () => {
     reply('/tags/act', body => ({ names: body.names, tag_id: 1, unsorted: [], undo: {} }));
     await click(button('Exclude', row('drums')));
-    expect(button('Ignore', $('.tag-notice'))).toBeUndefined();
+    expect(button('Ignore', $('.action-notice'))).toBeUndefined();
   });
 
   test('ignoring what another Tag includes asks first', async () => {
@@ -787,7 +787,7 @@ describe('excluding and ignoring', () => {
     reply('/tags/1/list', [{ ...inc('a'), also_in: ['food'], ignored: false, is_tag: false, excluded: false }]);
     await type($('.tag-search'), 'a');
     await click(button('Include', row('a')));
-    expect($('.tag-notice').textContent).toContain('Moved “a” from food to music');
+    expect($('.action-notice').textContent).toContain('Moved “a” from food to music');
   });
 
   test('excluding what was never included says it is still in Unsorted', async () => {
@@ -795,7 +795,7 @@ describe('excluding and ignoring', () => {
     reply('/tags/act', body => ({ names: body.names, tag_id: 1, unsorted: body.names, undo: { before: {}, after: {} } }));
     await click(row('jazz').querySelector('input'));
     await click(button('Exclude', $('.tag-bulk')));
-    expect($('.tag-notice').textContent).toContain('“jazz” is still in Unsorted');
+    expect($('.action-notice').textContent).toContain('“jazz” is still in Unsorted');
   });
 
   test('the undos are not merged if something else changed in between', async () => {
@@ -842,7 +842,7 @@ test.each([['/tags', 'riffs', 'Added “riffs” to food'], ['/tags?tag=1', 'gui
   'dropping on a Tag from %s says what happened', async (url, name, says) => {
     await start(makeData(), url);
     await drag(row(name), $('[data-tag="2"]'));
-    expect($('.tag-notice').textContent).toContain(says);
+    expect($('.action-notice').textContent).toContain(says);
   });
 
 test('counts say what they count', async () => {
@@ -903,7 +903,7 @@ describe('found in review', () => {
     key('Enter'); await tick();
     expect(posts('/tags/act')).toHaveLength(1);
     answer(); await tick();
-    expect($('.tag-notice').textContent).toContain('1 Tag');
+    expect($('.action-notice').textContent).toContain('1 Tag');
   });
 
   test('leaving while something is unsaved warns', async () => {
@@ -990,7 +990,7 @@ describe('found in review', () => {
     reply('/tags/undo', {});
     key('u'); await tick();
     expect(posts('/tags/undo')).toHaveLength(2);
-    expect($('.tag-notice').textContent).toBe('Undone');
+    expect($('.action-notice').textContent).toBe('Undone');
   });
 
   test('a search with more matches than it lists says so', async () => {
@@ -1015,6 +1015,6 @@ test('an odd name is text everywhere, and is sent exactly', async () => {
   expect(calls.find(c => c.path === '/tags/youtube').url.searchParams.get('name')).toBe(ODD);
   await drag(row(ODD), $('[data-tag="2"]'));
   expect(posts('/tags/act')[0].body.names).toEqual([ODD]);
-  expect($('.tag-notice').textContent).toContain(ODD);
+  expect($('.action-notice').textContent).toContain(ODD);
   expect($$('img[src=x]')).toEqual([]);
 });

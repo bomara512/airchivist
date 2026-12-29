@@ -30,10 +30,10 @@ function startTagPage(root, data) {
       </section>
       <section class="tag-pane" aria-label="Details"></section>
     </div>
-    <div class="tag-notice" aria-live="polite"></div>
+    <div class="action-notice" aria-live="polite"></div>
     <dialog class="tag-dialog"></dialog>`;
   const [side, header, rowsEl, bulk, pane, notice, dialog] =
-    ['.tag-side', '.tag-list header', '.tag-rows', '.tag-bulk', '.tag-pane', '.tag-notice', '.tag-dialog'].map(s => root.querySelector(s));
+    ['.tag-side', '.tag-list header', '.tag-rows', '.tag-bulk', '.tag-pane', '.action-notice', '.tag-dialog'].map(s => root.querySelector(s));
 
   const at = {};             // where we are: {box: 'unsorted'|'ignored'|'tag', tag, view}
   let rows = [];             // the list, in full; not all of it may be drawn

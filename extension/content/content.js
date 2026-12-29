@@ -90,11 +90,12 @@ async function checkCurrentChannel() {
     const data = await browser.runtime.sendMessage({
       action: 'fetchChannelStatus', url: channelUrl,
     });
-    if (data.status !== 'exists') return;
+    const color = TITLE_COLOR[data.status];
+    if (!color) return;
     const el = _channelTitle();
     const m3 = YT_CHANNEL_RE.exec(location.href);
     if (el && m3 && channelUrlFrom(m3) === channelUrl) {
-      el.style.color = TITLE_COLOR.exists;
+      el.style.color = color;
     }
   } catch { /* Airchivist unreachable */ }
 }
@@ -143,12 +144,13 @@ async function checkCurrentVideoChannel() {
     const data = await browser.runtime.sendMessage({
       action: 'fetchChannelStatus', url: channelUrl,
     });
-    if (data.status !== 'exists') return;
+    const color = TITLE_COLOR[data.status];
+    if (!color) return;
     // Only color the link if it still points at the channel this answer is about;
     // if it changed meanwhile, the observer above has started a fresh check.
     const el = _videoChannelLink();
     if (extractId(location.href) === id && _linkedChannelUrl(el) === channelUrl) {
-      el.style.color = TITLE_COLOR.exists;
+      el.style.color = color;
     }
   } catch { /* Airchivist unreachable */ }
 }

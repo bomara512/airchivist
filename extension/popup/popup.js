@@ -139,11 +139,8 @@ async function doAddChannel(airchivistUrl, channelUrl, tabTitle) {
     root.innerHTML = '<div class="status error">&#10007; Airchivist unreachable</div>';
     return;
   }
-  if (data.status === 'exists') {
-    // Same wording as the status check. This page's address is still not stored (the
-    // first bookmark address is kept), so the popup will offer "Add channel" here
-    // again; saying "Already tracked" keeps that from reading like a failed add.
-    root.innerHTML = `<div class="status success">&#10003; Already tracked: ${esc(data.channel_name || tabTitle)}</div>`;
+  if (['exists', 'hidden'].includes(data.status)) {
+    renderChannelState(root, airchivistUrl, channelUrl, tabTitle, data);
     return;
   }
   if (data.status !== 'added') {
@@ -349,9 +346,64 @@ function renderState(root, airchivistUrl, tabUrl, tabTitle, data) {
   root.innerHTML = `<div class="status error">&#10007; ${esc(data.error || 'Unknown error')}</div>`;
 }
 
+async function doChannelAction(airchivistUrl, channelUrl, path, doing, done) {
+  const root = document.getElementById('root');
+  root.innerHTML = working(doing);
+  let data;
+  try {
+    data = await postJson(`${airchivistUrl}/api/channel/${path}`, { url: channelUrl });
+  } catch {
+    root.innerHTML = '<div class="status error">&#10007; Airchivist unreachable</div>';
+    return;
+  }
+  if (data.status === 'error') {
+    root.innerHTML = `<div class="status error">&#10007; ${esc(data.error || 'Unknown error')}</div>`;
+    return;
+  }
+  root.innerHTML = `<div class="status success">&#10003; ${esc(done)}</div>`;
+  setTimeout(() => window.close(), 1500);
+}
+
 function renderChannelState(root, airchivistUrl, channelUrl, tabTitle, data) {
+  // The server's address for a saved channel: it may be saved under another than this page's.
+  const savedUrl = data.channel_url || channelUrl;
+  const name = data.channel_name || tabTitle;
+  const onClick = (id, ...action) =>
+    document.getElementById(id).addEventListener('click', () => doChannelAction(airchivistUrl, savedUrl, ...action));
+
   if (data.status === 'exists') {
-    root.innerHTML = `<div class="status success">&#10003; Already tracked: ${esc(data.channel_name)}</div>`;
+    root.innerHTML = `
+      <div class="status success" style="margin-bottom:0.5rem">&#10003; Already saved: ${esc(name)}</div>
+      <button id="btn-archive-channel" class="action-btn action-btn--danger">Archive</button>
+      <label class="popup-check-label">
+        <input type="checkbox" id="chk-star" disabled style="margin-right:0.3rem">
+        Star (&#9733;)
+      </label>
+      <div id="star-error" class="status error" style="margin-top:0.3rem;display:none"></div>
+    `;
+    onClick('btn-archive-channel', 'hide', 'Archiving…', `Archived: ${name}`);
+    initToggle({
+      checkboxId: 'chk-star', errorBoxId: 'star-error',
+      statusPath: '/api/channel/star/status', statusKey: 'is_starred',
+      addPath: '/api/channel/star/add', removePath: '/api/channel/star/remove',
+      addSuccessStatuses: ['added'],
+      errorLabel: '✗ Star update failed',
+      airchivistUrl, tabUrl: savedUrl,
+    });
+    return;
+  }
+  if (data.status === 'hidden') {
+    root.innerHTML = `
+      <div class="status error" style="margin-bottom:0.5rem">&#8856; Archived: ${esc(name)}</div>
+      <button id="btn-restore-channel" class="action-btn">Restore to Airchivist</button>
+      <button id="btn-delete-channel" class="action-btn action-btn--danger" style="margin-top:0.25rem">Delete permanently</button>
+    `;
+    onClick('btn-restore-channel', 'unhide', 'Restoring…', 'Restored');
+    const deleteBtn = document.getElementById('btn-delete-channel');
+    deleteBtn.addEventListener('click', () => {
+      deleteBtn.textContent = 'Click again to delete';
+      onClick('btn-delete-channel', 'delete', 'Deleting…', 'Deleted');
+    }, { once: true });
     return;
   }
   if (data.status === 'not_found') {

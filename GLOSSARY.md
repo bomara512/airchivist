@@ -2,6 +2,24 @@
 
 A personal archive of YouTube videos and channels, organized with tags chosen by the user.
 
+## Channels
+
+**Channel**:
+A YouTube channel the user chose to keep by bookmarking it. Saving one of its videos does not make it one.
+_Avoid_: Tracked channel, creator
+
+**Starred**:
+A Channel the user knows well and wants at the top.
+_Avoid_: Favorite (that is for videos)
+
+**Explore**:
+The six Channels Airchivist currently puts forward for another look.
+_Avoid_: Suggestions, Rediscover (that is for videos)
+
+**Archived**:
+Put away by the user: out of every list but kept, and restorable. Archiving a Channel does not archive its videos.
+_Avoid_: Hidden, dismissed, not interested
+
 ## Tagging
 
 **Tag**:

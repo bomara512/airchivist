@@ -225,7 +225,7 @@ class Datastore:
         )
         # Keep the channel's handle current: after a rename the old one is released
         # and only the stored handle stops a stale bookmark address from matching.
-        # Updates an existing row only; a video's channel row is created at ingest.
+        # Updates an existing row only: a video never adds its channel.
         if metadata.channel_id and metadata.channel_handle:
             self._conn.execute(
                 "UPDATE channels SET handle = ? WHERE channel_id = ?",
@@ -340,17 +340,21 @@ class Datastore:
         ).fetchall()
         return [r["video_id"] for r in rows]
 
-    def upsert_channel(self, meta: ChannelMetadata, source_url: str | None = None) -> bool:
+    def upsert_channel(
+        self, meta: ChannelMetadata, source_url: str | None = None, date_added: str | None = None,
+    ) -> bool:
         """Insert or update the channel row; False, writing nothing, when `meta` has no
-        channel_id (a failed fetch), which would otherwise be stored keyed on ""."""
+        channel_id (a failed fetch), which would otherwise be stored keyed on "".
+        `date_added` is the bookmark's own date (YYYY-MM-DD), today when there is none."""
         if not meta.channel_id:
             return False
         self._conn.execute(
             """
             INSERT INTO channels
                 (channel_id, channel_name, channel_url, description,
-                 subscriber_count, thumbnail_url, source_url, handle, fetch_error, fetch_status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 subscriber_count, thumbnail_url, source_url, handle, fetch_error, fetch_status,
+                 date_added)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, date('now')))
             ON CONFLICT(channel_id) DO UPDATE SET
                 channel_name     = excluded.channel_name,
                 channel_url      = excluded.channel_url,
@@ -362,47 +366,37 @@ class Datastore:
                 source_url       = COALESCE(channels.source_url, excluded.source_url),
                 handle           = COALESCE(excluded.handle, channels.handle),
                 fetch_error      = excluded.fetch_error,
-                fetch_status     = excluded.fetch_status
+                fetch_status     = excluded.fetch_status,
+                -- When the user found it: the earliest bookmark, not when a video of it was saved.
+                date_added       = CASE
+                    WHEN channels.source_url IS NOT NULL THEN MIN(channels.date_added, excluded.date_added)
+                    WHEN excluded.source_url IS NOT NULL THEN excluded.date_added
+                    ELSE channels.date_added END
             """,
             (
                 meta.channel_id, meta.channel_name, meta.channel_url,
                 meta.description, meta.subscriber_count, meta.thumbnail_url,
-                source_url, normalize_handle(meta.handle), meta.fetch_error, meta.fetch_status,
+                source_url, normalize_handle(meta.handle), meta.fetch_error, meta.fetch_status, date_added,
             ),
         )
         self._conn.commit()
         return True
 
-    def upsert_channel_stub(
-        self, channel_id: str, channel_name: str, channel_url: str, handle: str | None = None,
-    ) -> None:
+    def update_channel_from_video(self, channel_id: str, channel_name: str, handle: str | None) -> None:
+        """Keep a bookmarked channel's name and handle current. Saving a video doesn't add
+        its channel: a channel is one the user chose to bookmark."""
         self._conn.execute(
-            """
-            INSERT INTO channels (channel_id, channel_name, channel_url, handle, fetch_status)
-            VALUES (?, ?, ?, ?, 'ok')
-            ON CONFLICT(channel_id) DO UPDATE SET
-                channel_name = excluded.channel_name,
-                channel_url  = excluded.channel_url,
-                handle       = COALESCE(excluded.handle, channels.handle)
-            """,
-            (channel_id, channel_name, channel_url, normalize_handle(handle)),
+            "UPDATE channels SET channel_name = ?, handle = COALESCE(?, handle) "
+            "WHERE channel_id = ? AND source_url IS NOT NULL",
+            (channel_name, normalize_handle(handle), channel_id),
         )
         self._conn.commit()
 
     def get_channel_ids_for_backfill(self) -> list[str]:
+        """Bookmarked channels whose description or picture is missing."""
         rows = self._conn.execute(
-            """
-            SELECT DISTINCT v.channel_id
-            FROM videos v
-            LEFT JOIN channels c ON c.channel_id = v.channel_id
-            WHERE v.channel_id IS NOT NULL
-              AND (c.channel_id IS NULL OR c.description IS NULL OR c.thumbnail_url IS NULL)
-            UNION
-            SELECT channel_id
-            FROM channels
-            WHERE channel_id IS NOT NULL
-              AND (description IS NULL OR thumbnail_url IS NULL)
-            """
+            "SELECT channel_id FROM channels "
+            "WHERE source_url IS NOT NULL AND (description IS NULL OR thumbnail_url IS NULL)"
         ).fetchall()
         return [r[0] for r in rows]
 

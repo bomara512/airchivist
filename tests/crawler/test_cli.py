@@ -2,6 +2,7 @@ import logging
 import sqlite3
 import sys
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -59,6 +60,18 @@ def _run_main(args: list[str], mock_fetch=None, mock_channel_fetch=None):
                     return 0
                 except SystemExit as e:
                     return e.code
+
+
+# One bookmark, added 2021-05-03.
+_VIDEO_ONLY = """{
+  "guid": "root________", "title": "", "id": 1,
+  "dateAdded": 1600000000000000, "lastModified": 1700000000000000,
+  "type": "text/x-moz-place-container", "root": "placesRoot",
+  "children": [{"guid": "bm1", "title": "V", "id": 2,
+    "dateAdded": 1620000000000000, "lastModified": 1700000000000000,
+    "type": "text/x-moz-place", "typeCode": 1,
+    "uri": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}]
+}"""
 
 
 class TestCliExitCodes:
@@ -186,17 +199,26 @@ class TestCliErrorHandling:
 
 
 class TestCliChannelBookmarks:
-    def test_a_video_s_channel_stub_records_the_channel_handle(self, tmp_path):
+    def test_a_video_updates_the_handle_of_its_bookmarked_channel(self, tmp_path):
         out = tmp_path / "out.db"
+        bookmarks = tmp_path / "video.json"
+        bookmarks.write_text(_VIDEO_ONLY)
+        with Datastore(out) as ds:
+            ds.upsert_channel(_GOOD_CHANNEL_META, source_url="https://www.youtube.com/@rickastley")
         meta = VideoMetadata(video_id="dQw4w9WgXcQ", url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
                              channel_name="Rick", channel_id="UCuAXFkgsw1L7xaCfnd5JJOw",
                              channel_handle="@RickAstleyYT", fetch_status="ok")
-        _run_main(["-i", str(FIXTURES / "sample_bookmarks.json"), "-o", str(out)],
-                  mock_fetch=MagicMock(return_value=meta))
+        _run_main(["-i", str(bookmarks), "-o", str(out)], mock_fetch=MagicMock(return_value=meta))
         with closing(sqlite3.connect(str(out))) as conn:
-            assert conn.execute(
-                "SELECT handle FROM channels WHERE channel_id = 'UCuAXFkgsw1L7xaCfnd5JJOw'"
-            ).fetchone()[0] == "@rickastleyyt"
+            assert conn.execute("SELECT channel_name, handle FROM channels").fetchall() == [("Rick", "@rickastleyyt")]
+
+    def test_a_channel_bookmark_keeps_its_own_date(self, tmp_path):
+        out = tmp_path / "out.db"
+        bookmarks = tmp_path / "channel.json"
+        bookmarks.write_text(_VIDEO_ONLY.replace("watch?v=dQw4w9WgXcQ", "@rickastley"))
+        _run_main(["-i", str(bookmarks), "-o", str(out)])
+        with closing(sqlite3.connect(str(out))) as conn:
+            assert conn.execute("SELECT date_added FROM channels").fetchone()[0] == "2021-05-03"
 
     def test_a_channel_bookmark_is_stored_under_its_canonical_url(self, tmp_path):
         out = tmp_path / "out.db"
@@ -275,106 +297,45 @@ class TestCliChannelBookmarks:
         _ = first_call_count  # used above
 
 
-class TestCliChannelStubSideEffect:
-    def test_video_processing_creates_channel_stub(self, tmp_path):
-        out = tmp_path / "out.db"
-        video_only_json = tmp_path / "video_only.json"
-        video_only_json.write_text("""{
-  "guid": "root________", "title": "", "id": 1,
-  "dateAdded": 1600000000000000, "lastModified": 1700000000000000,
-  "type": "text/x-moz-place-container", "root": "placesRoot",
-  "children": [{"guid": "bm1", "title": "V", "id": 2,
-    "dateAdded": 1620000000000000, "lastModified": 1700000000000000,
-    "type": "text/x-moz-place", "typeCode": 1,
-    "uri": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}]
-}""")
-        meta = MagicMock(return_value=VideoMetadata(
-            video_id="dQw4w9WgXcQ",
-            url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            channel_name="RickAstleyVEVO",
-            channel_id="UCuAXFkgsw1L7xaCfnd5JJOw",
-            fetch_status="ok",
-        ))
-        _run_main(["-i", str(video_only_json), "-o", str(out)], mock_fetch=meta)
-        conn = sqlite3.connect(str(out))
-        row = conn.execute(
-            "SELECT channel_name FROM channels WHERE channel_id = 'UCuAXFkgsw1L7xaCfnd5JJOw'"
-        ).fetchone()
-        conn.close()
-        assert row is not None
-
-    def test_stub_has_no_description(self, tmp_path):
-        out = tmp_path / "out.db"
-        video_only_json = tmp_path / "video_only.json"
-        video_only_json.write_text("""{
-  "guid": "root________", "title": "", "id": 1,
-  "dateAdded": 1600000000000000, "lastModified": 1700000000000000,
-  "type": "text/x-moz-place-container", "root": "placesRoot",
-  "children": [{"guid": "bm1", "title": "V", "id": 2,
-    "dateAdded": 1620000000000000, "lastModified": 1700000000000000,
-    "type": "text/x-moz-place", "typeCode": 1,
-    "uri": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}]
-}""")
-        meta = MagicMock(return_value=VideoMetadata(
-            video_id="dQw4w9WgXcQ",
-            url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            channel_name="RickAstleyVEVO",
-            channel_id="UCuAXFkgsw1L7xaCfnd5JJOw",
-            fetch_status="ok",
-        ))
-        _run_main(["-i", str(video_only_json), "-o", str(out)], mock_fetch=meta)
-        conn = sqlite3.connect(str(out))
-        row = conn.execute(
-            "SELECT description FROM channels WHERE channel_id = 'UCuAXFkgsw1L7xaCfnd5JJOw'"
-        ).fetchone()
-        conn.close()
-        assert row[0] is None
-
-
 class TestCliBackfillChannels:
-    def test_backfill_fetches_full_metadata_for_stubs(self, tmp_path):
-        out = tmp_path / "out.db"
-        video_only_json = tmp_path / "video_only.json"
-        video_only_json.write_text("""{
-  "guid": "root________", "title": "", "id": 1,
-  "dateAdded": 1600000000000000, "lastModified": 1700000000000000,
-  "type": "text/x-moz-place-container", "root": "placesRoot",
-  "children": [{"guid": "bm1", "title": "V", "id": 2,
-    "dateAdded": 1620000000000000, "lastModified": 1700000000000000,
-    "type": "text/x-moz-place", "typeCode": 1,
-    "uri": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}]
-}""")
-        first_meta = MagicMock(return_value=VideoMetadata(
-            video_id="dQw4w9WgXcQ",
-            url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            channel_name="RickAstleyVEVO",
-            channel_id="UCuAXFkgsw1L7xaCfnd5JJOw",
-            fetch_status="ok",
-        ))
-        _run_main(["-i", str(video_only_json), "-o", str(out)], mock_fetch=first_meta)
+    _video_meta = VideoMetadata(
+        video_id="dQw4w9WgXcQ", url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        channel_name="RickAstleyVEVO", channel_id="UCuAXFkgsw1L7xaCfnd5JJOw", fetch_status="ok",
+    )
 
-        mock_ch = MagicMock(return_value=_GOOD_CHANNEL_META)
-        _run_main(["-i", str(video_only_json), "-o", str(out), "--backfill-channels"],
-                  mock_fetch=MagicMock(return_value=VideoMetadata(
-                      video_id="dQw4w9WgXcQ",
-                      url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                      fetch_status="ok",
-                  )),
-                  mock_channel_fetch=mock_ch)
-        mock_ch.assert_called()
-        conn = sqlite3.connect(str(out))
-        row = conn.execute(
-            "SELECT description FROM channels WHERE channel_id = 'UCuAXFkgsw1L7xaCfnd5JJOw'"
-        ).fetchone()
-        conn.close()
-        assert row[0] == "The official Rick Astley channel"
+    def _run(self, tmp_path, *flags):
+        bookmarks = tmp_path / "video_only.json"
+        bookmarks.write_text(_VIDEO_ONLY)
+        fetch_channel = MagicMock(return_value=_GOOD_CHANNEL_META)
+        _run_main(["-i", str(bookmarks), "-o", str(tmp_path / "out.db"), *flags],
+                  mock_fetch=MagicMock(return_value=self._video_meta), mock_channel_fetch=fetch_channel)
+        with closing(sqlite3.connect(tmp_path / "out.db")) as conn:
+            return fetch_channel, conn.execute("SELECT description FROM channels").fetchall()
+
+    def test_a_video_does_not_add_its_channel(self, tmp_path):
+        fetch_channel, channels = self._run(tmp_path, "--backfill-channels")
+        assert channels == []
+        fetch_channel.assert_not_called()
+
+    def _bookmark_without_details(self, tmp_path):
+        with Datastore(tmp_path / "out.db") as ds:
+            ds.upsert_channel(replace(_GOOD_CHANNEL_META, description=None), source_url="https://www.youtube.com/@rick")
+
+    def test_backfill_fills_in_a_bookmarked_channel(self, tmp_path):
+        self._bookmark_without_details(tmp_path)
+        assert self._run(tmp_path, "--backfill-channels")[1] == [("The official Rick Astley channel",)]
+
+    def test_backfill_not_run_without_flag(self, tmp_path):
+        self._bookmark_without_details(tmp_path)
+        self._run(tmp_path)[0].assert_not_called()
 
     def test_a_failed_backfill_fetch_is_not_stored(self, tmp_path):
         """The --backfill-channels loop upserted failed fetches too, writing a row keyed
         on the empty channel ID."""
         out = tmp_path / "out.db"
         with Datastore(out) as ds:
-            ds.upsert_channel_stub("UCstub1", "Stub", "https://www.youtube.com/channel/UCstub1")
+            ds.upsert_channel(replace(_GOOD_CHANNEL_META, channel_id="UCstub1", description=None),
+                              source_url="https://www.youtube.com/channel/UCstub1")
         failed = ChannelMetadata(
             channel_id="", channel_name="", channel_url="https://www.youtube.com/channel/UCstub1",
             fetch_status="error", fetch_error="ERROR: gone",
@@ -385,37 +346,6 @@ class TestCliBackfillChannels:
         )
         with closing(sqlite3.connect(str(out))) as conn:
             assert conn.execute("SELECT COUNT(*) FROM channels WHERE channel_id = ''").fetchone()[0] == 0
-
-    def test_backfill_not_run_without_flag(self, tmp_path):
-        out = tmp_path / "out.db"
-        video_only_json = tmp_path / "video_only.json"
-        video_only_json.write_text("""{
-  "guid": "root________", "title": "", "id": 1,
-  "dateAdded": 1600000000000000, "lastModified": 1700000000000000,
-  "type": "text/x-moz-place-container", "root": "placesRoot",
-  "children": [{"guid": "bm1", "title": "V", "id": 2,
-    "dateAdded": 1620000000000000, "lastModified": 1700000000000000,
-    "type": "text/x-moz-place", "typeCode": 1,
-    "uri": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}]
-}""")
-        first_meta = MagicMock(return_value=VideoMetadata(
-            video_id="dQw4w9WgXcQ",
-            url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            channel_name="RickAstleyVEVO",
-            channel_id="UCuAXFkgsw1L7xaCfnd5JJOw",
-            fetch_status="ok",
-        ))
-        _run_main(["-i", str(video_only_json), "-o", str(out)], mock_fetch=first_meta)
-
-        mock_ch = MagicMock(return_value=_GOOD_CHANNEL_META)
-        _run_main(["-i", str(video_only_json), "-o", str(out)],
-                  mock_fetch=MagicMock(return_value=VideoMetadata(
-                      video_id="dQw4w9WgXcQ",
-                      url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                      fetch_status="ok",
-                  )),
-                  mock_channel_fetch=mock_ch)
-        mock_ch.assert_not_called()
 
 
 class TestRefreshSubcommand:
@@ -514,7 +444,7 @@ class TestBackfillHandlesSubcommand:
                                     channel_url=f"https://www.youtube.com/channel/{cid}"),
                     source_url=f"https://www.youtube.com/{cid}",
                 )
-            ds.upsert_channel_stub("UCstub", "Stub", "https://www.youtube.com/channel/UCstub")
+            ds.upsert_channel(replace(_GOOD_CHANNEL_META, channel_id="UCstub"))
 
     def _meta(self, cid):
         return ChannelMetadata(channel_id=cid, channel_name=cid,

@@ -25,23 +25,23 @@
     </a>
     <div class="thumb-actions-right">
       {% if ctx == "watch_later" %}
-      <button class="queue-remove-btn" data-video-id="{{ video.video_id }}" title="Remove from queue">✕</button>
+      <button class="thumb-btn thumb-btn--danger queue-remove-btn" data-video-id="{{ video.video_id }}" title="Remove from queue">✕</button>
       {% elif ctx != "hidden" %}
       {% set in_wl = video.video_id in watch_later_ids %}
-      <button class="watch-later-btn"
+      <button class="thumb-btn watch-later-btn"
               data-video-id="{{ video.video_id }}"
               title="{{ 'Already in Watch Later' if in_wl else 'Add to Watch Later' }}"
               {% if in_wl %}disabled{% endif %}>⏱</button>
       {% if ctx == "shelf" %}
-      <button class="shelf-remove-btn" data-video-id="{{ video.video_id }}" title="Remove from Rediscover">✕</button>
+      <button class="thumb-btn thumb-btn--danger shelf-remove-btn" data-video-id="{{ video.video_id }}" title="Remove from Rediscover">✕</button>
       {% endif %}
       {% endif %}
     </div>
     {% if ctx != "hidden" %}
-    <button class="favorite-btn {% if video.is_favorite %}favorite-btn--active{% endif %}"
+    <button class="thumb-btn thumb-btn--first favorite-btn {% if video.is_favorite %}favorite-btn--active{% endif %}"
             data-video-id="{{ video.video_id }}"
             title="{{ 'Remove from favorites' if video.is_favorite else 'Add to favorites' }}">★</button>
-    <button class="watched-btn {% if video.is_watched %}watched-btn--active{% endif %}"
+    <button class="thumb-btn thumb-btn--second watched-btn {% if video.is_watched %}watched-btn--active{% endif %}"
             data-video-id="{{ video.video_id }}"
             title="{{ 'Mark as unwatched' if video.is_watched else 'Mark as watched' }}">&#10003;</button>
     {% endif %}

@@ -60,7 +60,7 @@ def _add_ingest_args(parser: argparse.ArgumentParser, *, required: bool = True,
                         help="Re-fetch metadata even for already-stored videos")
     parser.add_argument("--backfill-channels", action="store_true",
                         default=_default(False, sub=sub),
-                        help="Fetch full metadata for channels that only have stub records")
+                        help="Fetch the details of bookmarked channels that are missing some")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -149,10 +149,8 @@ def _run_ingest(args) -> None:
 
                 ds.upsert_video(metadata, bookmark)
                 if metadata.channel_id and metadata.channel_name:
-                    channel_url = f"https://www.youtube.com/channel/{metadata.channel_id}"
-                    ds.upsert_channel_stub(
-                        metadata.channel_id, metadata.channel_name, channel_url,
-                        metadata.channel_handle,
+                    ds.update_channel_from_video(
+                        metadata.channel_id, metadata.channel_name, metadata.channel_handle,
                     )
 
             ch_total = len(channel_bookmarks)
@@ -167,7 +165,10 @@ def _run_ingest(args) -> None:
                     logger.error("Unexpected error fetching channel %s: %s", bookmark.url, exc)
                     continue
                 # A failed fetch (no channel_id) is refused by upsert_channel itself.
-                ds.upsert_channel(ch_meta, source_url=canonical_channel_url(bookmark.url))
+                ds.upsert_channel(
+                    ch_meta, source_url=canonical_channel_url(bookmark.url),
+                    date_added=bookmark.date_added.date().isoformat() if bookmark.date_added else None,
+                )
 
             if args.backfill_channels:
                 backfill_ids = ds.get_channel_ids_for_backfill()

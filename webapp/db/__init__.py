@@ -8,12 +8,18 @@ from webapp.db.aliases import (
     delete_alias,
     find_alias,
 )
+from webapp.db.channel_explore import get_explore, refresh_explore, skip_explore
 from webapp.db.channels import (
+    archive_channel,
     count_channels,
-    get_all_channels,
+    delete_channel,
     get_bookmarked_channel,
     get_channel,
     get_channels_page,
+    record_channel_opened,
+    restore_channel,
+    set_channel_starred,
+    update_channel_from_video,
     upsert_channel,
 )
 from webapp.db.groups import (
@@ -92,8 +98,9 @@ __all__ = [
     "get_tags_for_video", "get_unclassified_tags", "link_youtube_tag",
     "get_video_titles_for_tag", "merge_tags", "remove_video_tag",
     # channels
-    "get_all_channels", "get_channel", "upsert_channel", "get_bookmarked_channel",
-    "get_channels_page", "count_channels",
+    "get_channel", "upsert_channel", "update_channel_from_video", "get_bookmarked_channel",
+    "get_channels_page", "count_channels", "set_channel_starred", "archive_channel",
+    "restore_channel", "delete_channel", "record_channel_opened", "get_explore", "refresh_explore", "skip_explore",
     # videos
     "ALLOWED_SORT_COLUMNS", "ALLOWED_SORT_DIRS", "add_to_watch_later", "add_video",
     "count_hidden_videos", "count_videos", "delete_video", "generate_rediscover_shelf",

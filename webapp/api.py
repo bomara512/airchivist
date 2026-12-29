@@ -4,7 +4,7 @@ from enum import StrEnum
 from flask import g, jsonify, make_response, request
 from werkzeug.exceptions import NotFound
 
-from crawler.models import extract_video_id
+from crawler.models import YT_CHANNEL_RE, extract_video_id
 from webapp import db as _db
 from webapp.callers import Caller, current_caller
 
@@ -112,6 +112,21 @@ def video_api_route(fn):
     argument and returns a dict, or a (dict, status) tuple.
     """
     return cors_json(resolve_video(fn))
+
+
+def channel_api_route(fn):
+    """`video_api_route` for channels: the view receives the bookmarked channel the
+    request's `url` names, archived or not."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        url = _request_url()
+        if not YT_CHANNEL_RE.search(url):
+            return {"status": ApiStatus.ERROR, "error": "Not a YouTube channel URL"}, 400
+        channel = _db.get_bookmarked_channel(g.db, url)
+        if not channel:
+            return {"status": ApiStatus.ERROR, "error": "Channel not found"}, 404
+        return fn(channel, *args, **kwargs)
+    return cors_json(wrapper)
 
 
 def form_or_extension(fn):

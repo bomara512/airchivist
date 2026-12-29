@@ -97,3 +97,12 @@ class TestFormatDetection:
         f.write_text("url,title\nhttps://youtube.com/watch?v=abc,test")
         with pytest.raises(ValueError, match="Unsupported"):
             parse(f)
+
+
+@pytest.mark.parametrize("name, content", [
+    ("b.json", '{"typeCode": 1, "uri": "https://a.example", "dateAdded": 0}'),
+    ("b.html", '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><DT><A HREF="https://a.example" ADD_DATE="0">A</A></DL>'),
+])
+def test_a_zero_date_is_no_date(tmp_path, name, content):
+    (tmp_path / name).write_text(content)
+    assert [b.date_added for b in parse(tmp_path / name)] == [None]

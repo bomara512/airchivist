@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from crawler.models import FetchStatus
+from webapp.db.channels import count_channels
 from webapp.db.tags import link_youtube_tag
 from webapp.timeutil import as_utc
 
@@ -80,8 +81,11 @@ def _build_where(*, channel=None, tag=None, search=None, favorites_only=False,
         status_clause = _FETCH_STATUS_CLAUSES["ok"]
     clauses = [status_clause, "v.is_hidden = 0"]
     if channel:
-        clauses.append("v.channel_name = ?")
-        params.append(channel)
+        # By name, plus everything else from that channel: one renamed on YouTube has its old
+        # name on some videos and its new one on others.
+        clauses.append("(v.channel_name = ? OR v.channel_id IN "
+                       "(SELECT channel_id FROM videos WHERE channel_name = ? AND channel_id != ''))")
+        params += [channel, channel]
     if tag:
         clauses.append(
             "v.id IN (SELECT video_id_fk FROM video_tag_computed "
@@ -238,10 +242,6 @@ def get_stats(conn: sqlite3.Connection) -> dict[str, Any]:
     total_videos = conn.execute(
         "SELECT COUNT(*) FROM videos WHERE fetch_status = 'ok' AND is_hidden = 0"
     ).fetchone()[0]
-    total_channels = conn.execute(
-        "SELECT COUNT(DISTINCT channel_name) FROM videos "
-        "WHERE channel_name IS NOT NULL AND fetch_status = 'ok' AND is_hidden = 0"
-    ).fetchone()[0]
     fetch_errors = conn.execute(
         "SELECT COUNT(*) FROM videos WHERE fetch_status = 'error'"
     ).fetchone()[0]
@@ -250,7 +250,7 @@ def get_stats(conn: sqlite3.Connection) -> dict[str, Any]:
     ).fetchone()[0]
     return {
         "total_videos": total_videos,
-        "total_channels": total_channels,
+        "total_channels": count_channels(conn),
         "fetch_errors": fetch_errors,
         "hidden_count": hidden_count,
     }

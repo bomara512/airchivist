@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Airchivist — Archived Channels{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Archived Channels <span class="count-badge">{{ total }}</span></h1>
+  <a href="{{ url_for('main.channels') }}" class="section-link">Back to Channels</a>
+</div>
+{% if channels %}
+<div class="channel-grid">
+  {% for ch in channels %}{% with place="archived" %}{% include "_channel_card.html" %}{% endwith %}{% endfor %}
+</div>
+{% if total_pages > 1 %}
+<nav class="pagination">
+  {% if prev_url %}<a href="{{ prev_url }}" class="page-btn">← Prev</a>{% endif %}
+  <span class="page-info">{{ page }} / {{ total_pages }}</span>
+  {% if next_url %}<a href="{{ next_url }}" class="page-btn">Next →</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<p class="empty-state">No archived channels.</p>
+{% endif %}
+<script src="{{ url_for('static', filename='channels.js') }}" defer></script>
+{% endblock %}

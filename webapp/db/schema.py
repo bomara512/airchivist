@@ -140,6 +140,13 @@ def init_webapp_tables(db_path: str) -> None:
         ("is_favorite",   "ALTER TABLE videos  ADD COLUMN is_favorite   BOOLEAN NOT NULL DEFAULT 0"),
         ("source_url",    "ALTER TABLE channels ADD COLUMN source_url   TEXT"),
         ("handle",        "ALTER TABLE channels ADD COLUMN handle       TEXT"),
+        ("is_starred",    "ALTER TABLE channels ADD COLUMN is_starred   BOOLEAN NOT NULL DEFAULT 0"),
+        ("is_hidden",     "ALTER TABLE channels ADD COLUMN is_hidden    BOOLEAN NOT NULL DEFAULT 0"),
+        ("date_hidden",   "ALTER TABLE channels ADD COLUMN date_hidden  TEXT"),
+        ("date_last_opened",   "ALTER TABLE channels ADD COLUMN date_last_opened   TEXT"),
+        # See channel_explore.py for these two.
+        ("date_last_explored", "ALTER TABLE channels ADD COLUMN date_last_explored TEXT"),
+        ("explore_since",      "ALTER TABLE channels ADD COLUMN explore_since      TEXT"),
     ]:
         try:
             conn.execute(ddl)

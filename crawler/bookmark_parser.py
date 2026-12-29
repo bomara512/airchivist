@@ -20,7 +20,7 @@ def _walk_json(node: dict, results: list[Bookmark]) -> None:
 
     if type_code == 1 and uri:
         date_added: datetime | None = None
-        if "dateAdded" in node:
+        if node.get("dateAdded"):  # 0 is no date, not 1970
             try:
                 date_added = _us_to_datetime(int(node["dateAdded"]))
             except (ValueError, OSError):
@@ -55,7 +55,7 @@ class _NetscapeParser(HTMLParser):
 
             date_added: datetime | None = None
             add_date = self._current_attrs.get("add_date")
-            if add_date:
+            if add_date and add_date != "0":
                 try:
                     date_added = _s_to_datetime(int(add_date))
                 except (ValueError, OSError):
