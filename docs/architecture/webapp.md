@@ -62,7 +62,7 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 | `aliases.py` | Includes (`tag_aliases` rows): add, find |
 | `tag_migration.py` | One-off conversion to computed Tags and the overlap review; run only by the CLI |
 | `channels.py` | Channel lookup, listing and changes |
-| `channel_explore.py` | Which six channels Explore shows |
+| `channel_explore.py` | Which channels Explore shows |
 | `schema.py` | `init_webapp_tables` (creates/migrates all tables) |
 
 No route issues SQL directly: `webapp/routes.py` and `webapp/tag_routes.py` contain zero `g.db.execute(...)`
@@ -142,7 +142,7 @@ The DDL is in `webapp/db/schema.py`. Columns beyond the fetched details:
 | `is_favorite` | As for videos. Never in Explore. Called `is_starred` for a day; renamed at startup |
 | `is_hidden`, `date_hidden` | Archived, as for videos |
 | `date_last_opened` | Last opened from Airchivist |
-| `explore_since`, `date_last_explored` | When it joined the current six, and when it last left them |
+| `explore_since`, `date_last_explored` | When it joined the current set, and when it last left them |
 
 Archiving or deleting a channel never changes a video, and archiving keeps it a favorite. A channel can
 be deleted only once archived. An import leaves an archived channel archived, but adds a deleted one
@@ -191,7 +191,9 @@ collapsed, as Rediscover is, and a click on its name opens it.
 HTML responses send `Vary: HX-Request`, because htmx fetches fragments from pages' own addresses and Back
 could otherwise show a bare fragment from the browser's cache.
 
-**Explore** (`webapp/db/channel_explore.py`) puts six channels forward and waits.
+**Explore** (`webapp/db/channel_explore.py`) puts 20 channels forward and waits.
+- 20 because Rediscover shows that many. It was six until 2026-12-28, chosen for a first design in which every
+  card was on the page at once; on a shelf, more take no more room.
 - It is a shelf like Rediscover, on the same `webapp/static/shelf.js` (`startShelf`: carousel and collapsing)
   and `.shelf*` styles. Its cards have a third icon, ✕ not now. ✕ doesn't
   archive, because on Rediscover it only takes a video off the shelf. `POST /channels/<id>/explore/remove`
@@ -199,10 +201,10 @@ could otherwise show a bare fragment from the browser's cache.
 - `reloadTop` replaces the shelf, and restarts it collapsed or open, and scrolled, as it was.
 - Channel pictures carry `referrerpolicy="no-referrer"`: Google answers 429 when asked by a localhost page.
 - Favoriting or archiving one brings the next; an opened one stays, marked, until the next full page
-  load (an htmx request is not a visit). Refresh replaces all six.
+  load (an htmx request is not a visit). Refresh replaces them all.
 - Next comes the channel gone longest without being shown or opened, never-seen ones first, and among
   equals those without saved videos, then at random. So all get a turn before any repeats.
-- It writes only when something changes, in a `BEGIN IMMEDIATE` transaction: two pages loading at once
+- It writes only when something changes (with too few channels to fill the shelf, nothing does), in a `BEGIN IMMEDIATE` transaction: two pages loading at once
   otherwise failed with "database is locked".
 - Favoriting and archiving leave `explore_since` set. That is what makes Undo bring the channel back to the same
   place, and drop the one that replaced it, which still counts as never shown.

@@ -6,6 +6,15 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ## 2026-12-28
 
+### change: Explore shows 20 channels, as many as Rediscover shows videos
+
+It showed six, a number chosen when Explore was going to be plain cards rather than a scrolling shelf. The
+channels already showing stay, and others join them.
+
+- Pro: every channel gets its turn about three times sooner, and the shelf takes no more room.
+- Pro: with too few channels to fill the shelf, opening the page no longer waits for an import to finish writing.
+- Con: Refresh now passes over up to 20 channels at once, and they go to the back of the queue.
+
 ### fix: deleting a video from the popup asks first
 
 "Delete permanently" now changes to "Click again to delete", as it already did for channels. A double-click

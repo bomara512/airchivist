@@ -13,7 +13,7 @@ A Channel, or a video, the user has marked with ★ to find again easily. A favo
 _Avoid_: Starred
 
 **Explore**:
-The six Channels Airchivist currently puts forward for another look.
+The Channels Airchivist currently puts forward for another look.
 _Avoid_: Suggestions, Rediscover (that is for videos)
 
 **Archived**:

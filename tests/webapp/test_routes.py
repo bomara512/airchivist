@@ -1096,15 +1096,15 @@ class TestChannelsPage:
         assert all('referrerpolicy="no-referrer"' in p for p in pictures)
 
     def test_an_opened_channel_leaves_explore_on_the_next_full_load_only(self, client):
-        _channels(client, *({"channel_id": f"UC{i}"} for i in range(8)))
+        _channels(client, *({"channel_id": f"UC{i:02}"} for i in range(22)))
         chosen = _cards(client.get("/channels"))["explore"]
         client.get(f"/channels/{chosen[0]}/visit")
         for query in ("part=top", "sort=channel_name"):
             assert _cards(client.get(f"/channels?{query}", headers=HTMX))["explore"] == chosen
         assert chosen[0] not in _cards(client.get("/channels"))["explore"]
 
-    def test_refresh_replaces_the_six(self, client):
-        _channels(client, *({"channel_id": f"UC{i:02}"} for i in range(12)))
+    def test_refresh_replaces_the_whole_set(self, client):
+        _channels(client, *({"channel_id": f"UC{i:02}"} for i in range(44)))
         before = _cards(client.get("/channels"))["explore"]
         assert client.post(f"/channels/{before[0]}/explore/remove").status_code == 204
         before = _cards(client.get("/channels"))["explore"]

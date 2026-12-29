@@ -1,6 +1,6 @@
-"""Explore: the six channels put in front of the user until they are dealt with.
+"""Explore: a set of channels put in front of the user until they are dealt with.
 
-`explore_since` is when a channel joined the six; it is set only while a channel is showing.
+`explore_since` is when a channel joined the set; it is set only while a channel is showing.
 `date_last_explored` is when it last left them. Favoriting or archiving a channel hides it from
 Explore without clearing `explore_since`, so that undoing it brings the channel straight back.
 The next visit to the page makes it final.
@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 from webapp.db.channels import CARD_SELECT
 
-EXPLORE_SIZE = 6
+EXPLORE_SIZE = 20  # as many as Rediscover
 
 _CAN_SHOW = "c.source_url IS NOT NULL AND c.is_favorite = 0 AND c.is_hidden = 0"
 _DEALT_WITH = "c.is_favorite = 1 OR c.is_hidden = 1 OR c.date_last_opened > c.explore_since"
@@ -30,7 +30,7 @@ def _retire(conn: sqlite3.Connection, ids: list[str]) -> None:
                      [(now, i) for i in ids])
 
 
-def _bring_to_six(conn: sqlite3.Connection) -> None:
+def _fill_places(conn: sqlite3.Connection) -> None:
     showing = _ids(conn, f"SELECT c.channel_id FROM channels c WHERE c.explore_since IS NOT NULL AND {_CAN_SHOW} "
                          "ORDER BY c.explore_since, c.channel_id")
     # Too many after an Undo: the replacement goes, and still counts as never having been shown.
@@ -52,21 +52,24 @@ def get_explore(conn: sqlite3.Connection, *, new_visit: bool) -> list[dict]:
     """The channels showing. A `new_visit` first replaces those opened or otherwise dealt with."""
     dealt_with = f"SELECT c.channel_id FROM channels c WHERE c.explore_since IS NOT NULL AND ({_DEALT_WITH})"
     showing = _ids(conn, f"SELECT c.channel_id FROM channels c WHERE c.explore_since IS NOT NULL AND {_CAN_SHOW}")
-    if len(showing) != EXPLORE_SIZE or (new_visit and _ids(conn, dealt_with)):
+    waiting = f"SELECT c.channel_id FROM channels c WHERE c.explore_since IS NULL AND {_CAN_SHOW} LIMIT 1"
+    # Asked first because writing waits for anything else that is, such as a long import.
+    if (len(showing) > EXPLORE_SIZE or (len(showing) < EXPLORE_SIZE and _ids(conn, waiting))
+            or (new_visit and _ids(conn, dealt_with))):
         with conn:
             # Taken before reading again: a transaction that reads first can't write once
             # another has, and fails rather than waits.
             conn.execute("BEGIN IMMEDIATE")
             if new_visit:
                 _retire(conn, _ids(conn, dealt_with))
-            _bring_to_six(conn)
+            _fill_places(conn)
     rows = conn.execute(f"{CARD_SELECT} WHERE c.explore_since IS NOT NULL AND {_CAN_SHOW} "
                         "GROUP BY c.channel_id ORDER BY c.explore_since, c.channel_id")
     return [{**r, "opened": (r["date_last_opened"] or "") > r["explore_since"]} for r in map(dict, rows)]
 
 
 def refresh_explore(conn: sqlite3.Connection) -> None:
-    """Make room for a different six."""
+    """Make room for a different set."""
     with conn:
         _retire(conn, _ids(conn, "SELECT channel_id FROM channels WHERE explore_since IS NOT NULL"))
 

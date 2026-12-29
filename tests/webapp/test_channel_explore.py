@@ -5,13 +5,28 @@ import pytest
 
 from webapp.db import (
     archive_channel,
+    channel_explore,
     get_explore,
     record_channel_opened,
     refresh_explore,
+    refresh_rediscover_shelf,
     restore_channel,
     set_channel_favorite,
     skip_explore,
 )
+
+REAL_SIZE = channel_explore.EXPLORE_SIZE
+
+
+@pytest.fixture(autouse=True)
+def six_at_a_time(monkeypatch):
+    """How channels take turns doesn't depend on how many show, and six are easier to follow."""
+    monkeypatch.setattr(channel_explore, "EXPLORE_SIZE", 6)
+
+
+@pytest.fixture
+def real_size(six_at_a_time, monkeypatch):
+    monkeypatch.setattr(channel_explore, "EXPLORE_SIZE", REAL_SIZE)
 
 
 @pytest.fixture
@@ -33,14 +48,29 @@ def names(count, prefix="UC"):
     return [f"{prefix}{i:02}" for i in range(count)]
 
 
-def test_shows_six_and_keeps_them(db_conn, keep):
+def test_shows_as_many_as_rediscover(db_conn, keep, real_size):
+    keep(*names(30))
+    db_conn.executemany("INSERT INTO videos (video_id, url, date_added, fetch_status) VALUES (?, 'u', '2024-01-01', 'ok')",
+                        [(f"more{i}",) for i in range(30)])
+    db_conn.commit()
+    assert len(showing(db_conn)) == len(refresh_rediscover_shelf(db_conn)["videos"]) == 20
+
+
+def test_a_smaller_set_already_showing_is_added_to(db_conn, keep, real_size):
+    keep(*names(6, "UCshown"), explore_since="2024-01-01T00:00:00+00:00")
+    keep(*names(30))
+    got = showing(db_conn)
+    assert got[:6] == names(6, "UCshown") and len(got) == 20
+
+
+def test_a_set_is_kept(db_conn, keep):
     keep(*names(10))
     first = showing(db_conn, new_visit=True)
     assert len(set(first)) == 6
     assert showing(db_conn, new_visit=True) == first == showing(db_conn)
 
 
-def test_is_not_always_the_same_six(db_conn, keep):
+def test_is_not_always_the_same_set(db_conn, keep):
     keep(*names(60))
     first = showing(db_conn)
     db_conn.execute("UPDATE channels SET explore_since = NULL")
@@ -120,7 +150,7 @@ class TestDealingWithOne:
         assert showing(db_conn, new_visit=True) == after
 
 
-def test_fewer_than_six(db_conn, keep):
+def test_fewer_channels_than_places(db_conn, keep):
     refresh_explore(db_conn)
     assert showing(db_conn, new_visit=True) == []
     keep(*names(4))
@@ -173,9 +203,11 @@ def test_two_pages_opened_at_once_both_load(db_conn, keep, tmp_path):
     assert set(results) == {6}
 
 
-def test_opens_while_an_import_is_writing(db_conn, keep, tmp_path):
+@pytest.mark.parametrize("channels", [8, 4])  # more than there are places for, and fewer
+def test_opens_while_an_import_is_writing(db_conn, keep, tmp_path, channels):
     """So the page still opens while a long import holds the library."""
-    keep(*names(8))
+    db_conn.execute("PRAGMA busy_timeout = 50")
+    keep(*names(channels))
     first = showing(db_conn, new_visit=True)
     other = sqlite3.connect(tmp_path / "test.db")
     try:

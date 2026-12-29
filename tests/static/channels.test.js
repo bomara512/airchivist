@@ -207,7 +207,7 @@ test.each(['click', 'auxclick'])('opening an Explore card with a %s marks it', a
   expect(calls).toEqual([]);
 });
 
-test('Refresh asks for a different six', async () => {
+test('Refresh asks for a different set', async () => {
   show({ top: '<button data-act="refresh"></button>' });
   await click($('[data-act="refresh"]'));
   expect(calls).toEqual([['/channels/explore/refresh', 'POST'], TOP]);

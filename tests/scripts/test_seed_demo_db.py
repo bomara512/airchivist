@@ -45,8 +45,8 @@ class TestSeedContent:
         assert count_channels(conn, favorites_only=True) == 2
         assert count_channels(conn, archived=True) == 1
         explore = get_explore(conn, new_visit=True)
-        assert len(explore) == 6 and [c["video_count"] for c in explore[:6]].count(0) == 2
-        assert len({c["date_added"] for c in explore}) == 6
+        assert len(explore) == 11 and [c["video_count"] for c in explore].count(0) == 2
+        assert len({c["date_added"] for c in explore}) == 11
 
     def test_video_ids_are_real_youtube_ids(self, conn):
         seed_content(conn, VIDEOS)
