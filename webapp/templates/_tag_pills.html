@@ -1,7 +1,6 @@
-{% if video.tags %}
-<div class="video-tags" data-video-id="{{ video.video_id }}">
-  {% for tag_name in video.tags.split(',') %}
-  <a href="{{ url_for('main.index', tag=tag_name) }}" class="tag-pill" data-tag-name="{{ tag_name | e }}">{{ tag_name }}</a>
-  {% endfor %}
+{# Always there, so that video-cards.js has something to replace. #}
+{% set tags = video.tags.split(',') if video.tags else [] %}
+<div class="video-tags">
+  {%- if tags %}<a href="{{ url_for('main.index', tag=tags[0]) }}" class="tag-pill" draggable="false">{{ tags[0] }}</a>{% endif %}
+  {%- if tags | length > 1 %}<button type="button" class="tag-pill" data-act="tags" aria-label="All {{ tags | length }} tags">+{{ tags | length - 1 }}</button>{% endif -%}
 </div>
-{% endif %}

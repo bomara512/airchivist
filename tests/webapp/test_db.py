@@ -44,7 +44,6 @@ from webapp.db import (
     restore_channel,
     set_channel_favorite,
     set_favorite,
-    set_watched,
     upsert_channel,
 )
 from webapp.timeutil import as_utc
@@ -125,7 +124,7 @@ class TestGetAllVideos:
 
     def test_unwatched_first_groups_unwatched_before_watched(self, db_conn):
         rows = get_all_videos(db_conn, unwatched_first=True)
-        watched_flags = [r["is_watched"] for r in rows]
+        watched_flags = [r["personal_view_count"] > 0 for r in rows]
         assert watched_flags == sorted(watched_flags)
 
     def test_unwatched_first_keeps_chosen_sort_as_secondary_key(self, db_conn):
@@ -404,54 +403,6 @@ class TestRecordVisit:
         record_visit(db_conn, "doesnotexist")  # must not raise
 
 
-class TestRemoveFromRediscoverShelf:
-    def _seed_shelf(self, db_conn, video_ids):
-        import json
-        db_conn.execute(
-            "INSERT INTO rediscover_shelf (generated_at, expires_at, pool, video_ids) "
-            "VALUES ('2026-01-01T00:00:00+00:00', '2099-01-01T00:00:00+00:00', '[]', ?)",
-            (json.dumps(video_ids),),
-        )
-        db_conn.commit()
-
-    def test_removes_video_from_active_shelf(self, db_conn):
-        import json
-
-        from webapp.db import remove_from_rediscover_shelf
-        self._seed_shelf(db_conn, ["aaaaaaaaaa1", "aaaaaaaaaa2"])
-        remove_from_rediscover_shelf(db_conn, "aaaaaaaaaa1")
-        row = db_conn.execute(
-            "SELECT video_ids FROM rediscover_shelf ORDER BY generated_at DESC LIMIT 1"
-        ).fetchone()
-        assert json.loads(row["video_ids"]) == ["aaaaaaaaaa2"]
-
-    def test_does_not_change_personal_view_count_or_last_viewed(self, db_conn):
-        from webapp.db import remove_from_rediscover_shelf
-        self._seed_shelf(db_conn, ["aaaaaaaaaa1"])
-        remove_from_rediscover_shelf(db_conn, "aaaaaaaaaa1")
-        row = db_conn.execute(
-            "SELECT personal_view_count, date_last_viewed FROM videos WHERE video_id=?",
-            ("aaaaaaaaaa1",),
-        ).fetchone()
-        assert row["personal_view_count"] == 0
-        assert row["date_last_viewed"] is None
-
-    def test_no_active_shelf_does_nothing(self, db_conn):
-        from webapp.db import remove_from_rediscover_shelf
-        remove_from_rediscover_shelf(db_conn, "aaaaaaaaaa1")  # must not raise
-
-    def test_video_not_in_shelf_does_nothing(self, db_conn):
-        import json
-
-        from webapp.db import remove_from_rediscover_shelf
-        self._seed_shelf(db_conn, ["aaaaaaaaaa2"])
-        remove_from_rediscover_shelf(db_conn, "aaaaaaaaaa1")
-        row = db_conn.execute(
-            "SELECT video_ids FROM rediscover_shelf ORDER BY generated_at DESC LIMIT 1"
-        ).fetchone()
-        assert json.loads(row["video_ids"]) == ["aaaaaaaaaa2"]
-
-
 class TestShelfExpiryIsTimezoneSafe:
     """Review finding: `_as_utc` hardened the two *labels* against a timestamp with
     no UTC offset, but `get_current_rediscover_shelf` compared `expires_at` against
@@ -480,27 +431,6 @@ class TestShelfExpiryIsTimezoneSafe:
         assert db_conn.execute("SELECT COUNT(*) FROM rediscover_shelf").fetchone()[0] == before
         expires = db_conn.execute("SELECT expires_at FROM rediscover_shelf").fetchone()[0]
         assert "+00:00" in expires  # the fresh row is written tz-aware
-
-
-class TestShelfVideosIncludeIsWatched:
-    def test_shelf_video_dicts_carry_is_watched(self, db_conn):
-        import json
-
-        from webapp.db import get_current_rediscover_shelf
-        # aaaaaaaaaa2 is watched in the seed (personal_view_count>0 → is_watched=1);
-        # aaaaaaaaaa1 is unwatched. Seed a shelf with both.
-        db_conn.execute(
-            "INSERT INTO rediscover_shelf (generated_at, expires_at, pool, video_ids) "
-            "VALUES ('2026-01-01T00:00:00+00:00', '2099-01-01T00:00:00+00:00', '[]', ?)",
-            (json.dumps(["aaaaaaaaaa1", "aaaaaaaaaa2"]),),
-        )
-        db_conn.commit()
-        shelf = get_current_rediscover_shelf(db_conn)
-        by_id = {v["video_id"]: v for v in shelf["videos"]}
-        # Every shelf video dict must expose is_watched so the card renders correct state.
-        assert "is_watched" in by_id["aaaaaaaaaa1"]
-        assert by_id["aaaaaaaaaa1"]["is_watched"] == 0
-        assert by_id["aaaaaaaaaa2"]["is_watched"] == 1
 
 
 class TestCreateTag:
@@ -1388,45 +1318,6 @@ class TestKeptChannels:
         init_webapp_tables(str(tmp_path / "test.db"))
         rows = [dict(r) for r in db_conn.execute("SELECT * FROM channels ORDER BY channel_id")]
         assert [r["is_favorite"] for r in rows] == [0, 1] and "is_starred" not in rows[0]
-
-
-class TestSetWatched:
-    def test_sets_flag_without_touching_view_count(self, db_conn):
-        before = db_conn.execute(
-            "SELECT personal_view_count FROM videos WHERE video_id = 'aaaaaaaaaa2'"
-        ).fetchone()[0]
-        set_watched(db_conn, "aaaaaaaaaa2", False)
-        row = db_conn.execute(
-            "SELECT is_watched, personal_view_count FROM videos WHERE video_id = 'aaaaaaaaaa2'"
-        ).fetchone()
-        assert row["is_watched"] == 0
-        assert row["personal_view_count"] == before   # history preserved
-
-    def test_marks_unwatched_video_watched(self, db_conn):
-        set_watched(db_conn, "aaaaaaaaaa1", True)
-        assert db_conn.execute(
-            "SELECT is_watched FROM videos WHERE video_id = 'aaaaaaaaaa1'"
-        ).fetchone()[0] == 1
-
-
-class TestRecordVisitSetsWatched:
-    def test_record_visit_marks_watched(self, db_conn):
-        record_visit(db_conn, "aaaaaaaaaa1")   # was unwatched (count 0, is_watched 0)
-        row = db_conn.execute(
-            "SELECT is_watched, personal_view_count FROM videos WHERE video_id = 'aaaaaaaaaa1'"
-        ).fetchone()
-        assert row["is_watched"] == 1
-        assert row["personal_view_count"] == 1
-
-
-class TestUnwatchedFilterUsesIsWatched:
-    def test_unwatched_only_keys_off_is_watched(self, db_conn):
-        # aaaaaaaaaa1 starts unwatched; mark it watched via the flag only.
-        set_watched(db_conn, "aaaaaaaaaa1", True)
-        ids = [r["video_id"] for r in get_all_videos(db_conn, unwatched_only=True)]
-        assert "aaaaaaaaaa1" not in ids
-        # A video with count 0 and is_watched 0 stays unwatched:
-        assert "aaaaaaaaaa4" in ids
 
 
 class TestTagsAreComputedEverywhere:

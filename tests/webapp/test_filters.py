@@ -1,16 +1,14 @@
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
+
 from webapp.filters import (
-    card_picture,
-    format_date,
+    ago,
+    card_stats,
     format_duration,
     format_view_count,
-    last_viewed_reason,
     shelf_expires_label,
-    shelf_reason,
 )
-
-TODAY = date(2026, 5, 31)
 
 
 class TestFormatViewCount:
@@ -50,44 +48,6 @@ class TestFormatViewCount:
     def test_boundary_999999_stays_k(self):
         # 999,999 / 1000 = 999.999 → rounds to "1000" → promoted to "1M"
         assert format_view_count(999_999) == "1M"
-
-
-class TestFormatDate:
-    def test_none_returns_dash(self):
-        assert format_date(None) == "—"
-
-    def test_today(self):
-        assert format_date("2026-05-31", _today=TODAY) == "today"
-
-    def test_yesterday(self):
-        assert format_date("2026-05-30", _today=TODAY) == "1d"
-
-    def test_days(self):
-        assert format_date("2026-05-26", _today=TODAY) == "5d"
-
-    def test_twenty_nine_days(self):
-        assert format_date("2026-05-02", _today=TODAY) == "29d"
-
-    def test_one_month(self):
-        assert format_date("2026-05-01", _today=TODAY) == "1mo"
-
-    def test_three_months(self):
-        assert format_date("2026-03-01", _today=TODAY) == "3mo"
-
-    def test_eleven_months(self):
-        assert format_date("2025-06-30", _today=TODAY) == "11mo"
-
-    def test_one_year(self):
-        assert format_date("2025-05-31", _today=TODAY) == "1yr"
-
-    def test_two_years(self):
-        assert format_date("2024-05-31", _today=TODAY) == "2yr"
-
-    def test_datetime_string_truncated(self):
-        assert format_date("2026-05-26T12:00:00", _today=TODAY) == "5d"
-
-    def test_invalid_string_returns_original(self):
-        assert format_date("not-a-date") == "not-a-date"
 
 
 class TestFormatDuration:
@@ -141,52 +101,69 @@ class TestShelfExpiresLabel:
         assert shelf_expires_label(soon) == "5 hours"
 
 
-class TestLastViewedReason:
-    NOW = datetime(2026, 9, 24, 12, 0, tzinfo=UTC)
-
-    def test_never_opened(self):
-        assert last_viewed_reason(0, None, now=self.NOW) == "Never opened"
-
-    def test_no_date_but_viewed(self):
-        assert last_viewed_reason(3, None, now=self.NOW) == "Not recently viewed"
-
-    def test_today(self):
-        same_day = datetime(2026, 9, 24, 1, 0, tzinfo=UTC).isoformat()
-        assert last_viewed_reason(1, same_day, now=self.NOW) == "Last viewed today"
-
-    def test_one_day_is_singular(self):
-        yesterday = datetime(2026, 9, 23, 1, 0, tzinfo=UTC).isoformat()
-        assert last_viewed_reason(1, yesterday, now=self.NOW) == "Last viewed 1 day ago"
-
-    def test_many_days(self):
-        older = datetime(2026, 9, 14, 1, 0, tzinfo=UTC).isoformat()
-        assert last_viewed_reason(1, older, now=self.NOW) == "Last viewed 10 days ago"
-
-    def test_a_naive_timestamp_is_read_as_utc_not_a_crash(self):
-        """A row written with SQLite's `datetime('now')` has no offset. Subtracting
-        it from an aware `now` raises TypeError, which surfaced as a 500 on the
-        whole index page rather than a bad label on one card."""
-        naive = "2026-09-14T01:00:00"
-        assert last_viewed_reason(1, naive, now=self.NOW) == "Last viewed 10 days ago"
-
-    def test_an_unparseable_timestamp_degrades_instead_of_raising(self):
-        assert last_viewed_reason(1, "not-a-date", now=self.NOW) == "Not recently viewed"
+NOW = datetime(2026, 9, 24, 12, 0, tzinfo=UTC)
 
 
-class TestShelfReason:
-    """The Jinja-facing one-argument wrapper: a template can't pass two args."""
+class TestAgo:
+    @pytest.mark.parametrize("days, words", [
+        (-3, "today"), (0, "today"), (1, "yesterday"), (2, "2 days ago"), (29, "29 days ago"), (30, "1 month ago"),
+        (75, "2 months ago"), (364, "11 months ago"), (365, "1 year ago"), (800, "2 years ago"),
+    ])
+    def test_in_words(self, days, words):
+        assert ago((NOW - timedelta(days=days)).isoformat(), now=NOW) == words
 
-    def test_reads_the_two_fields_off_the_row(self):
-        assert shelf_reason({"personal_view_count": 0, "date_last_viewed": None}) == "Never opened"
-
-    def test_missing_keys_do_not_raise(self):
-        assert shelf_reason({}) == "Never opened"
-
-    def test_null_view_count_is_treated_as_never_opened(self):
-        assert shelf_reason({"personal_view_count": None, "date_last_viewed": None}) == "Never opened"
+    @pytest.mark.parametrize("value", [None, "", "not-a-date"])
+    def test_no_date(self, value):
+        assert ago(value) == ""
 
 
-def test_card_picture_asks_for_a_small_one():
-    assert card_picture("https://img.example/a=b=s0") == "https://img.example/a=b=s300"
-    assert card_picture("https://img.example/a=s900-c-k") == "https://img.example/a=s900-c-k"
-    assert card_picture("https://img.example/a") == "https://img.example/a"
+class TestCardStats:
+    VIDEO = {
+        "date_added": NOW - timedelta(days=220), "date_last_viewed": NOW - timedelta(days=190),
+        "date_published": (NOW - timedelta(days=800)).date(), "queue_added_at": NOW - timedelta(days=3),
+        "date_hidden": NOW - timedelta(days=2), "personal_view_count": 1, "yt_view_count": 1_200_000,
+    }
+
+    def line(self, place="list", sort="date_added", **changed):
+        video = {k: str(v) if isinstance(v, date) else v for k, v in (self.VIDEO | changed).items()}
+        return card_stats(video, place, sort, now=NOW)
+
+    @pytest.mark.parametrize("opened, words", [
+        (0, "Not opened yet"), (None, "Not opened yet"), (1, "Opened once"), (2, "Opened twice"), (3, "Opened 3 times"),
+    ])
+    def test_usually(self, opened, words):
+        assert self.line(personal_view_count=opened) == f"Saved 7 months ago · {words}"
+
+    @pytest.mark.parametrize("place, words", [
+        ("rediscover", "Last opened 6 months ago"),
+        ("watch_later", "Queued 3 days ago · Opened once"),
+        ("archived", "Archived 2 days ago · Opened once"),
+    ])
+    def test_by_place(self, place, words):
+        assert self.line(place) == words
+
+    def test_rediscover_never_opened(self):
+        assert self.line("rediscover", personal_view_count=0) == "Saved 7 months ago · Not opened yet"
+
+    @pytest.mark.parametrize("sort, words", [
+        ("yt_view_count", "1.2M views · Opened once"),
+        ("date_published", "Published 2 years ago · Opened once"),
+        ("date_last_viewed", "Last opened 6 months ago"),
+        ("title", "Saved 7 months ago · Opened once"),
+    ])
+    def test_shows_what_the_list_is_sorted_by(self, sort, words):
+        assert self.line(sort=sort) == words
+
+    def test_one_view(self):
+        assert self.line(sort="yt_view_count", yt_view_count=1) == "1 view · Opened once"
+
+    def test_sorting_the_list_leaves_rediscover_alone(self):
+        assert self.line("rediscover", "yt_view_count") == "Last opened 6 months ago"
+
+    @pytest.mark.parametrize("place, sort, missing", [
+        ("list", "date_added", "date_added"), ("list", "date_published", "date_published"),
+        ("list", "yt_view_count", "yt_view_count"), ("list", "date_last_viewed", "date_last_viewed"),
+        ("rediscover", "", "date_last_viewed"), ("watch_later", "", "queue_added_at"), ("archived", "", "date_hidden"),
+    ])
+    def test_a_missing_part_is_left_out(self, place, sort, missing):
+        assert self.line(place, sort, **{missing: None}) == "Opened once"

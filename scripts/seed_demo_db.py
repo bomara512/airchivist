@@ -28,7 +28,6 @@ from webapp.db import (
     link_youtube_tag,
     set_channel_favorite,
     set_favorite,
-    set_watched,
     upsert_channel,
 )
 
@@ -181,9 +180,7 @@ FAVORITE_VIDEO_IDS = [
 ]
 
 # Order matters: add_to_watch_later assigns position by call order.
-# Mix of watched and unwatched entries on purpose — a queue where every card shows the
-# same "already watched" checkmark looks repetitive for a demo. 4 of these overlap with
-# WATCHED_VIDEO_IDS (queued-and-watched is a valid real state); 4 don't.
+# Half of them are in WATCHED_VIDEO_IDS, so the queue shows both opened and unopened videos.
 WATCH_LATER_VIDEO_IDS = [
     "pYDMhBVspIY", "KnLJ-vFsjwE", "_QCt3UBTS1Y", "sNhhvQGsMEc",
     "4czjS9h4Fpg", "zfBkJggF9aU", "mvDj7DF1jsk", "iG9CE55wbtY",
@@ -290,7 +287,6 @@ def seed_engagement(conn: sqlite3.Connection) -> None:
         hide_video(conn, video_id)
 
     for j, video_id in enumerate(WATCHED_VIDEO_IDS):
-        set_watched(conn, video_id, True)
         view_count = 1 + (j % 4)
         # date_last_viewed must never predate the video's own date_added — you can't view
         # something before you bookmarked it. Derive it from that video's actual

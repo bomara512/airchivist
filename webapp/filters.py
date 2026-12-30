@@ -1,6 +1,5 @@
 import re
 from datetime import UTC, datetime
-from datetime import date as _date
 
 from webapp.timeutil import as_utc
 
@@ -15,24 +14,6 @@ def format_view_count(value):
         s = f"{value / 1_000:.2f}".rstrip('0').rstrip('.')
         return '1M' if s == '1000' else s + 'K'
     return str(value)
-
-
-def format_date(value, _today=None):
-    if value is None:
-        return "—"
-    try:
-        d = datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
-    except ValueError:
-        return str(value)
-    today = _today or _date.today()
-    days = (today - d).days
-    if days <= 0:
-        return "today"
-    if days < 30:
-        return f"{days}d"
-    if days < 365:
-        return f"{days // 30}mo"
-    return f"{days // 365}yr"
 
 
 def format_duration(seconds):
@@ -62,38 +43,51 @@ def shelf_expires_label(expires_at: str | None) -> str:
     return f"{hours} hour{'s' if hours != 1 else ''}"
 
 
-def last_viewed_reason(
-    personal_view_count: int,
-    date_last_viewed: str | None,
-    *,
-    now: datetime | None = None,
-) -> str:
-    """Why a video is on the rediscover shelf, as shown on its card."""
-    if not personal_view_count:
-        return "Never opened"
-    if not date_last_viewed:
-        return "Not recently viewed"
-    reference = now or datetime.now(UTC)
+def ago(value: str | None, *, now: datetime | None = None) -> str:
+    """How long ago a stored date was, in words. Empty if there is no date."""
     try:
-        last_viewed = as_utc(date_last_viewed)
+        then = as_utc(value) if value else None
     except (TypeError, ValueError):
-        return "Not recently viewed"
-    days = (reference - last_viewed).days
-    if days == 0:
-        return "Last viewed today"
+        then = None
+    if then is None:
+        return ""
+    days = ((now or datetime.now(UTC)) - then).days
+    if days <= 0:
+        return "today"
     if days == 1:
-        return "Last viewed 1 day ago"
-    return f"Last viewed {days} days ago"
+        return "yesterday"
+    if days < 30:
+        return f"{days} days ago"
+    number, unit = (min(days // 30, 11), "month") if days < 365 else (days // 365, "year")
+    return f"{number} {unit}{'s' if number != 1 else ''} ago"
 
 
-def shelf_reason(video: dict) -> str:
-    """Jinja-friendly wrapper: reads the two fields `last_viewed_reason` needs off a row.
+def card_stats(video: dict, place: str, sort: str | None = None, *, now: datetime | None = None) -> str:
+    """The line under a video's channel: when it was saved and whether it was opened. It shows
+    what matters where the card is instead, or what the list is sorted by."""
+    times = video.get("personal_view_count") or 0
+    opened = {0: "Not opened yet", 1: "Opened once", 2: "Opened twice"}.get(times, f"Opened {times} times")
+    if place == "rediscover":
+        sort = "date_last_viewed" if times else None  # it has its own order
 
-    A Jinja filter takes the piped value as its first argument, so a two-argument
-    signature can't be applied to a video row without repeating both fields in
-    every template that uses it.
-    """
-    return last_viewed_reason(video.get("personal_view_count") or 0, video.get("date_last_viewed"))
+    def dated(label: str, column: str) -> str:
+        when = ago(video.get(column), now=now)
+        return when and f"{label} {when}"
+
+    if place == "watch_later":
+        first = dated("Queued", "queue_added_at")
+    elif place == "archived":
+        first = dated("Archived", "date_hidden")
+    elif sort == "date_last_viewed":
+        return (dated("Last opened", "date_last_viewed") if times else "") or opened
+    elif sort == "date_published":
+        first = dated("Published", "date_published")
+    elif sort == "yt_view_count":
+        views = video.get("yt_view_count")
+        first = "" if views is None else f"{format_view_count(views)} view{'' if views == 1 else 's'}"
+    else:
+        first = dated("Saved", "date_added")
+    return " · ".join(filter(None, (first, opened)))
 
 
 def card_picture(url: str) -> str:

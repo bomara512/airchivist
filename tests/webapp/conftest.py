@@ -30,8 +30,6 @@ INSERT INTO tags (id, name) VALUES (1, 'guitar'), (2, 'thai food');
 
 INSERT INTO video_tags (video_id_fk, tag_id_fk)
 VALUES (1, 1), (3, 1), (2, 2), (4, 2);
-
-UPDATE videos SET is_watched = 1 WHERE personal_view_count > 0;
 """
 
 

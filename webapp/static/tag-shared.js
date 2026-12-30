@@ -1,4 +1,4 @@
-/* Shared by the tag page (tags.js) and the menus on video cards (card-menus.js). */
+/* Shared by the tag page and the video cards. */
 'use strict';
 
 /* Everything interpolated into html`` is escaped, unless it came from html`` itself. */
@@ -10,14 +10,19 @@ const html = (parts, ...values) => new Html(parts.reduce((out, p, i) => out + to
 const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 
 async function request(path, body) {
-  let response, data;
+  const unreachable = 'Couldn’t reach Airchivist. Is it still running?';
+  let response, data = {};
   try {
     response = await fetch(path, body === undefined ? {} : {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
-    data = await response.json();
   } catch {
-    throw new Error('Couldn’t reach Airchivist. Is it still running?');
+    throw new Error(unreachable);
+  }
+  try {
+    if (response.status !== 204) data = await response.json();
+  } catch {
+    if (response.ok) throw new Error(unreachable);
   }
   if (!response.ok) throw Object.assign(new Error(data.error || 'Something went wrong'), { status: response.status, data });
   return data;
@@ -71,4 +76,4 @@ function tagPicker(slot, { tags, placeholder, onPick, onCreate }) {
   list.addEventListener('click', e => choose(options[e.target.closest('li')?.dataset.i]));
 }
 
-if (typeof module !== 'undefined') module.exports = { html, count, request, tagPicker };
+if (typeof module !== 'undefined') module.exports = { Html, html, count, request, tagPicker };

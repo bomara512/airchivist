@@ -70,9 +70,8 @@ def create_app(db_path: str, host: str = "localhost") -> Flask:
     app.register_blueprint(tag_routes.bp)
 
     app.jinja_env.filters["view_count"] = _filters.format_view_count
-    app.jinja_env.filters["date"] = _filters.format_date
     app.jinja_env.filters["duration"] = _filters.format_duration
     app.jinja_env.filters["card_picture"] = _filters.card_picture
-    app.jinja_env.filters["shelf_reason"] = _filters.shelf_reason
+    app.jinja_env.filters["card_stats"] = _filters.card_stats
 
     return app

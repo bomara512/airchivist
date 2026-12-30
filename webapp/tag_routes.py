@@ -276,7 +276,7 @@ def _require_video(video_id: str) -> None:
 
 
 def _pills(video_id: str) -> str:
-    tags = _db.get_canonical_tags_for_video(g.db, video_id)
+    tags = sorted(_db.get_canonical_tags_for_video(g.db, video_id))
     return render_template("_tag_pills.html", video={"video_id": video_id, "tags": ",".join(tags)})
 
 

@@ -143,7 +143,7 @@ class Datastore:
         self._apply_yt_tags(metadata)
 
     # Columns a successful fetch is allowed to overwrite. Deliberately excludes
-    # date_added, personal_view_count, date_last_viewed, is_watched, is_favorite,
+    # date_added, personal_view_count, date_last_viewed, is_favorite,
     # is_hidden and date_hidden — those are the user's own data, not YouTube's.
     #
     # Split by what an absent value means. For these, "absent" is never meaningful

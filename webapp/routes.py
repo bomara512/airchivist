@@ -320,49 +320,44 @@ def watch_later():
     )
 
 
-@bp.route("/videos/<video_id>/favorite", methods=["POST"])
-def video_toggle_favorite(video_id):
-    video = _db.get_video_by_id(g.db, video_id)
-    if not video:
+@bp.route("/videos/<video_id>/change", methods=["POST"])
+def video_change(video_id):
+    """Everything a video's menu does. Answers with what `put_back` needs to undo it."""
+    data = request.get_json(silent=True)
+    change = data.get("change") if isinstance(data, dict) else None
+    if not isinstance(change, str) or change not in set(_db.VideoChange):
+        abort(400)
+    was = _db.change_video(g.db, video_id, _db.VideoChange(change))
+    if was is None:
         abort(404)
-    new_value = not video.get("is_favorite")
-    _db.set_favorite(g.db, video_id, new_value)
-    return jsonify({"is_favorite": new_value})
+    return jsonify(was=was)
 
 
-@bp.route("/videos/<video_id>/watched", methods=["POST"])
-def video_toggle_watched(video_id):
-    video = _db.get_video_by_id(g.db, video_id)
-    if not video:
-        abort(404)
-    new_value = not video.get("is_watched")
-    _db.set_watched(g.db, video_id, new_value)
-    return jsonify({"is_watched": new_value})
+def _is_place(value) -> bool:
+    return type(value) is int and value >= 1
 
 
-@bp.route("/videos/<video_id>/mark-watched", methods=["POST"])
-def video_mark_watched(video_id):
-    video = _db.get_video_by_id(g.db, video_id)
-    if not video:
-        abort(404)
-    _db.record_visit(g.db, video_id)
-    return "", 204
+_WAS_FIELDS = {
+    "favorite": lambda v: isinstance(v, bool),
+    "archived": lambda v: isinstance(v, bool),
+    "archived_at": lambda v: v is None or isinstance(v, str),
+    "queue": lambda v: v is None or _is_place(v),
+    "queued_at": lambda v: isinstance(v, str),
+    "shelf": _is_place,
+    "shelf_set": lambda v: isinstance(v, str),
+}
 
 
-@bp.route("/videos/<video_id>/rediscover-shelf/remove", methods=["POST"])
-def video_remove_from_rediscover_shelf(video_id):
-    video = _db.get_video_by_id(g.db, video_id)
-    if not video:
-        abort(404)
-    _db.remove_from_rediscover_shelf(g.db, video_id)
-    return "", 204
-
-
-@bp.route("/videos/<video_id>/hide", methods=["POST"])
-def video_hide(video_id):
+@bp.route("/videos/<video_id>/put-back", methods=["POST"])
+def video_put_back(video_id):
+    data = request.get_json(silent=True)
+    was = data.get("was") if isinstance(data, dict) else None
+    if (not isinstance(was, dict) or not was or ("shelf" in was) != ("shelf_set" in was)
+            or not all(name in _WAS_FIELDS and _WAS_FIELDS[name](value) for name, value in was.items())):
+        abort(400)
     if not _db.get_video_by_id(g.db, video_id):
         abort(404)
-    _db.hide_video(g.db, video_id)
+    _db.put_back(g.db, video_id, was)
     return "", 204
 
 

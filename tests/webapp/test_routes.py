@@ -133,7 +133,6 @@ class TestIndexFilterQuickWins:
                                 duration_seconds, date_added, fetch_status) VALUES
               ('qwshort0001', 'u', 'QW Short Vid', 'C', 0, 120,  date('now','-1 days'),  'ok'),
               ('qwlong00001', 'u', 'QW Long Vid',  'C', 5, 3600, date('now','-300 days'),'ok');
-            UPDATE videos SET is_watched = 1 WHERE personal_view_count > 0;
             """
         )
         conn.commit()
@@ -196,83 +195,32 @@ class TestVisitRoute:
         assert resp.status_code == 404
 
 
-class TestMarkWatchedRoute:
-
-    def test_records_a_visit(self, client):
-        assert client.post("/videos/aaaaaaaaaa2/mark-watched").status_code == 204
-        assert _query_one(client, "SELECT personal_view_count FROM videos WHERE video_id = 'aaaaaaaaaa2'") == 4
-
-
-class TestRemoveFromRediscoverShelfRoute:
-    def _shelf_video_ids(self, client):
-        import json
-        import sqlite3
-        conn = sqlite3.connect(client.application.config["DATABASE"])
-        row = conn.execute(
-            "SELECT video_ids FROM rediscover_shelf ORDER BY generated_at DESC LIMIT 1"
-        ).fetchone()
-        conn.close()
-        return json.loads(row[0])
-
-    def test_returns_204(self, client):
-        client.post("/rediscover-shelf/refresh")
-        resp = client.post("/videos/aaaaaaaaaa1/rediscover-shelf/remove")
-        assert resp.status_code == 204
-
-    def test_removes_video_from_shelf(self, client):
-        client.post("/rediscover-shelf/refresh")
-        assert "aaaaaaaaaa1" in self._shelf_video_ids(client)
-        client.post("/videos/aaaaaaaaaa1/rediscover-shelf/remove")
-        assert "aaaaaaaaaa1" not in self._shelf_video_ids(client)
-
-    def test_does_not_increment_personal_view_count(self, client):
-        import sqlite3
-        client.post("/rediscover-shelf/refresh")
-        client.post("/videos/aaaaaaaaaa1/rediscover-shelf/remove")
-        conn = sqlite3.connect(client.application.config["DATABASE"])
-        row = conn.execute(
-            "SELECT personal_view_count, date_last_viewed FROM videos WHERE video_id=?",
-            ("aaaaaaaaaa1",),
-        ).fetchone()
-        conn.close()
-        assert row[0] == 0
-        assert row[1] is None
-
-    def test_unknown_video_returns_404(self, client):
-        resp = client.post("/videos/doesnotexist/rediscover-shelf/remove")
-        assert resp.status_code == 404
-
-
 class TestHideRoute:
-    def test_hide_returns_204(self, client):
-        resp = client.post("/videos/aaaaaaaaaa1/hide")
-        assert resp.status_code == 204
-
     def test_hide_removes_video_from_index(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         resp = client.get("/")
         assert b"Guitar Lesson 1" not in resp.data
 
     def test_unhide_restores_video(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         client.post("/videos/aaaaaaaaaa1/unhide")
         resp = client.get("/")
         assert b"Guitar Lesson 1" in resp.data
 
     def test_unhide_redirects_to_hidden(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         resp = client.post("/videos/aaaaaaaaaa1/unhide")
         assert resp.status_code == 302
         assert "/hidden" in resp.headers["Location"]
 
     def test_delete_removes_video_permanently(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         client.post("/videos/aaaaaaaaaa1/delete")
         resp = client.get("/")
         assert b"Guitar Lesson 1" not in resp.data
 
     def test_delete_redirects_to_hidden(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         resp = client.post("/videos/aaaaaaaaaa1/delete")
         assert resp.status_code == 302
         assert "/hidden" in resp.headers["Location"]
@@ -284,12 +232,12 @@ class TestHiddenPage:
         assert resp.status_code == 200
 
     def test_shows_hidden_videos(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         resp = client.get("/hidden")
         assert b"Guitar Lesson 1" in resp.data
 
     def test_hidden_video_absent_from_main(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         resp = client.get("/")
         assert b"Guitar Lesson 1" not in resp.data
 
@@ -298,7 +246,7 @@ class TestHiddenPage:
         assert b"No archived videos" in resp.data
 
     def test_restore_action(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         client.post("/videos/aaaaaaaaaa1/unhide")
         resp = client.get("/hidden")
         assert b"Guitar Lesson 1" not in resp.data
@@ -371,6 +319,42 @@ class TestFetchStatusRouteFilter:
         assert "selected" in option_line
 
 
+class TestVideoCard:
+    def _card(self, client, address="/", title="Guitar Lesson 1"):
+        page = client.get(address, headers={"HX-Request": "true"}).text
+        return next(c for c in page.split("<article")[1:] if f'data-title="{title}"' in c).split("</article>")[0]
+
+    def test_one_button_for_everything(self, client):
+        card = self._card(client)
+        assert card.count("<button") == card.count('aria-label="Actions for Guitar Lesson 1"') == 1
+
+    def test_first_tag_and_how_many_more(self, client):
+        for name in ("zither", "acoustic", "blues"):
+            client.post("/videos/aaaaaaaaaa4/tags/add", json={"name": name, "create": True})
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            title, = conn.execute("SELECT title FROM videos WHERE video_id = 'aaaaaaaaaa4'").fetchone()
+            names = [r[0] for r in conn.execute(
+                "SELECT t.name FROM video_tag_computed c JOIN tags t ON t.id = c.tag_id_fk JOIN videos v "
+                "ON v.id = c.video_id_fk WHERE v.video_id = 'aaaaaaaaaa4' ORDER BY t.name")]
+        card = self._card(client, title=title)
+        assert re.findall(r'<a [^>]*class="tag-pill"[^>]*>([^<]+)<', card) == names[:1]
+        assert f">+{len(names) - 1}</button>" in card
+
+    def test_the_channel_shows_its_videos(self, client):
+        assert re.search(r'href="/\?channel=[^"]+" class="video-channel"', self._card(client))
+
+    def test_the_line_below_follows_the_sort(self, client):
+        assert " views" not in self._card(client) and "Not opened yet" in self._card(client)
+        assert " views" in self._card(client, "/?sort_by=yt_view_count")
+
+    @pytest.mark.parametrize("address, place", [("/", "list"), ("/?favorites=1", "favorites")])
+    def test_says_where_it_is(self, client, address, place):
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "favorite"})
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "queue"})
+        card = self._card(client, address)
+        assert f'data-place="{place}"' in card and "data-favorite" in card and "data-queued" in card
+
+
 class TestUnavailableBadge:
     def _seed(self, client, status, video_id="dead0000001"):
         with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
@@ -439,7 +423,7 @@ class TestUnavailableBadge:
         assert "status-badge--deleted" in body
 
     def test_the_badge_renders_on_the_archived_page(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         self._kill(client)
         body = client.get("/hidden").get_data(as_text=True)
         assert "status-badge--deleted" in body
@@ -459,7 +443,7 @@ class TestApiStatus:
         assert data["title"] == "Guitar Lesson 1"
 
     def test_hidden(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         resp = client.get("/api/status?url=https://www.youtube.com/watch?v=aaaaaaaaaa1")
         data = resp.get_json()
         assert data["status"] == "hidden"
@@ -468,7 +452,7 @@ class TestApiStatus:
 
 class TestApiStatusBatch:
     def test_mixed_results(self, client):
-        client.post("/videos/aaaaaaaaaa2/hide")
+        client.post("/videos/aaaaaaaaaa2/change", json={"change": "archive"})
         data = client.post("/api/status/batch", json={
             "ids": ["aaaaaaaaaa1", "aaaaaaaaaa2", "XXXXXXXXXXX"]
         }).get_json()
@@ -499,55 +483,36 @@ class TestApiHide:
         assert data["title"] == "Guitar Lesson 1"
 
 
-class TestFavoriteToggle:
-    def test_toggle_on_returns_true(self, client):
-        resp = client.post("/videos/aaaaaaaaaa1/favorite")
-        assert resp.status_code == 200
-        assert resp.get_json()["is_favorite"] is True
+class TestChangeVideo:
+    def test_a_change_and_its_undo(self, client):
+        address = "/videos/aaaaaaaaaa1"
+        resp = client.post(f"{address}/change", json={"change": "favorite"})
+        assert resp.json == {"was": {"favorite": False}}
+        assert "Guitar Lesson 1" in client.get("/?favorites=1").text
+        assert client.post(f"{address}/put-back", json=resp.json).status_code == 204
+        assert "Guitar Lesson 1" not in client.get("/?favorites=1", headers={"HX-Request": "true"}).text
 
-    def test_toggle_off_returns_false(self, client):
-        client.post("/videos/aaaaaaaaaa1/favorite")
-        resp = client.post("/videos/aaaaaaaaaa1/favorite")
-        assert resp.get_json()["is_favorite"] is False
+    @pytest.mark.parametrize("path, body", [
+        ("change", {}), ("change", {"change": "explode"}), ("change", {"change": ["favorite"]}), ("change", ["favorite"]),
+        ("put-back", {}), ("put-back", {"was": {}}), ("put-back", {"was": {"views": 3}}),
+        ("put-back", {"was": {"queue": "first"}}), ("put-back", {"was": {"queue": True}}),
+        ("put-back", {"was": {"queue": 0}}), ("put-back", {"was": {"favorite": "no"}}),
+        ("put-back", {"was": {"shelf": 1}}),  # without saying which set
+    ])
+    def test_a_request_that_makes_no_sense(self, client, path, body):
+        assert client.post(f"/videos/aaaaaaaaaa1/{path}", json=body).status_code == 400
 
-    def test_unknown_video_returns_404(self, client):
-        resp = client.post("/videos/XXXXXXXXXXX/favorite")
-        assert resp.status_code == 404
+    @pytest.mark.parametrize("path, body", [("change", {"change": "favorite"}), ("put-back", {"was": {"favorite": True}})])
+    def test_unknown_video(self, client, path, body):
+        assert client.post(f"/videos/zzzzzzzzzz9/{path}", json=body).status_code == 404
 
+
+class TestFavoritesFilter:
     def test_favorites_filter_returns_only_favorites(self, client):
-        client.post("/videos/aaaaaaaaaa1/favorite")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "favorite"})
         resp = client.get("/?favorites=1", headers={"HX-Request": "true"})
         assert b"Guitar Lesson 1" in resp.data
         assert b"Thai Food Recipe" not in resp.data
-
-
-class TestToggleWatched:
-    def test_toggles_watched_on(self, client):
-        # aaaaaaaaaa1 seeds unwatched (count 0 → is_watched 0)
-        data = client.post("/videos/aaaaaaaaaa1/watched").get_json()
-        assert data["is_watched"] is True
-
-    def test_toggle_twice_returns_to_original(self, client):
-        first = client.post("/videos/aaaaaaaaaa1/watched").get_json()["is_watched"]
-        second = client.post("/videos/aaaaaaaaaa1/watched").get_json()["is_watched"]
-        assert first is True and second is False
-
-    def test_unknown_video_returns_404(self, client):
-        assert client.post("/videos/doesnotexist/watched").status_code == 404
-
-    def test_toggle_does_not_change_view_count(self, client):
-        client.post("/videos/aaaaaaaaaa2/watched")  # was watched (count 3) → unwatched
-        conn = sqlite3.connect(client.application.config["DATABASE"])
-        count = conn.execute(
-            "SELECT personal_view_count FROM videos WHERE video_id = 'aaaaaaaaaa2'"
-        ).fetchone()[0]
-        conn.close()
-        assert count == 3   # history preserved
-
-    def test_unwatched_filter_reflects_toggle(self, client):
-        client.post("/videos/aaaaaaaaaa1/watched")  # mark watched
-        body = client.get("/?watch_status=unwatched", headers={"HX-Request": "true"}).get_data(as_text=True)
-        assert "Guitar Lesson 1" not in body   # aaaaaaaaaa1's title now excluded
 
 
 class TestWatchLaterReorder:
@@ -694,7 +659,7 @@ def test_a_page_and_its_fragment_are_cached_apart(client, path):
 
 class TestApiAddHiddenVideo:
     def test_hidden_video_returns_hidden_status(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         resp = client.post("/api/add", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
         data = resp.get_json()
         assert data["status"] == "hidden"
@@ -1226,31 +1191,19 @@ class TestChannelActions:
 
 
 class TestVideoMutationRoutes404:
-    """F8: `hide`, `unhide`, and `delete` silently succeeded on an unknown ID
-    while their four siblings aborted with 404. Silent success on a mutation
-    hides the caller's bug — a stale HTMX button posting a deleted ID looked
-    like it worked."""
+    """Silent success on a mutation hides the caller's bug: a stale button posting a
+    deleted ID would look like it worked."""
 
     @pytest.mark.parametrize("path", [
-        "/videos/zzzzzzzzzz9/hide",
         "/videos/zzzzzzzzzz9/unhide",
         "/videos/zzzzzzzzzz9/delete",
     ])
     def test_unknown_video_id_returns_404(self, client, path):
         assert client.post(path).status_code == 404
 
-    @pytest.mark.parametrize("path", [
-        "/videos/zzzzzzzzzz9/watched",
-        "/videos/zzzzzzzzzz9/mark-watched",
-        "/videos/zzzzzzzzzz9/favorite",
-        "/videos/zzzzzzzzzz9/rediscover-shelf/remove",
-    ])
-    def test_siblings_already_return_404(self, client, path):
-        assert client.post(path).status_code == 404
-
     def test_a_404_does_not_mutate(self, client):
         """The guard must run before the write, not alongside it."""
-        client.post("/videos/aaaaaaaaaa1/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
         assert client.post("/videos/zzzzzzzzzz9/delete").status_code == 404
         # the real hidden video is untouched by the failed delete
         assert b"aaaaaaaaaa1" in client.get("/hidden").data
@@ -1259,8 +1212,8 @@ class TestVideoMutationRoutes404:
 class TestHiddenPaginationUrls:
     def test_append_param_is_not_carried_into_pagination_links(self, client, monkeypatch):
         monkeypatch.setattr("webapp.routes.PAGE_SIZE", 1)
-        client.post("/videos/aaaaaaaaaa1/hide")
-        client.post("/videos/aaaaaaaaaa2/hide")
+        client.post("/videos/aaaaaaaaaa1/change", json={"change": "archive"})
+        client.post("/videos/aaaaaaaaaa2/change", json={"change": "archive"})
         body = client.get("/hidden?append=1").get_data(as_text=True)
         assert "page=2" in body       # pagination is reachable at this page size
         assert "append" not in body   # ...and the transient param was dropped

@@ -156,10 +156,8 @@ def init_webapp_tables(db_path: str) -> None:
             pass  # column already exists
     conn.commit()
 
-    # is_watched: add column + one-time backfill from personal_view_count.
-    # The backfill runs ONLY when the ALTER succeeds (first migration). On later
-    # startups the ALTER raises OperationalError and we skip it, so a video the
-    # user later marks unwatched is never silently re-marked watched on restart.
+    # is_watched is no longer used: a video is opened or not by personal_view_count. It stays
+    # because libraries have it, and dropping a column would rewrite the user's data for nothing.
     try:
         conn.execute("ALTER TABLE videos ADD COLUMN is_watched BOOLEAN NOT NULL DEFAULT 0")
         conn.execute("UPDATE videos SET is_watched = 1 WHERE personal_view_count > 0")

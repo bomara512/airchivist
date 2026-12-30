@@ -1,103 +1,35 @@
-{% set ctx = context | default("main") %}
-<div class="video-card" data-video-id="{{ video.video_id }}" {% if ctx == "watch_later" %}draggable="true"{% endif %}>
-
+{# `place` is where the card is: list, favorites, rediscover, watch_later or archived. What it can do is in video-cards.js. #}
+{% set place = place | default("favorites" if favorites_only else "list") %}
+{% set name = video.title or video.video_id %}
+{% set visit = url_for('main.visit', video_id=video.video_id) %}
+<article class="video-card" data-video-id="{{ video.video_id }}" data-title="{{ name }}" data-place="{{ place }}"
+         {% if video.channel_id %}data-channel-id="{{ video.channel_id }}"{% endif %}
+         {% if video.is_favorite %}data-favorite{% endif %} {% if video.video_id in watch_later_ids %}data-queued{% endif %}
+         {% if place == "watch_later" %}draggable="true"{% endif %}>
   <div class="thumb-wrap">
-    <a href="{{ url_for('main.visit', video_id=video.video_id) }}" class="thumb-link" target="_blank" rel="noopener noreferrer">
-      {% if video.thumbnail_url %}
-      <img src="{{ video.thumbnail_url }}" alt="{{ video.title }}" loading="lazy">
-      {% else %}
-      <div class="no-thumb"></div>
-      {% endif %}
-      {% if video.duration_seconds %}
-      <span class="duration-overlay">{{ video.duration_seconds | duration }}</span>
-      {% endif %}
-      {% if ctx == "watch_later" and position is defined %}
-      <span class="queue-position-badge">{{ position }}</span>
-      {% endif %}
-      {% if video.fetch_status and video.fetch_status != 'ok' %}
-      <span class="status-badge status-badge--{{ video.fetch_status }}">
-        {% if video.fetch_status == 'deleted' %}Deleted
-        {% elif video.fetch_status == 'private' %}Private
-        {% elif video.fetch_status == 'pending' %}Not checked yet
-        {% else %}Unavailable{% endif %}
-      </span>
-      {% endif %}
+    {# Skipped by the keyboard and by screen readers: the title is the same link. #}
+    <a href="{{ visit }}" class="thumb-link" target="_blank" rel="noopener noreferrer" data-visit tabindex="-1" aria-hidden="true" draggable="false">
+      {% if video.thumbnail_url %}<img src="{{ video.thumbnail_url }}" alt="" loading="lazy" draggable="false">{% endif %}
     </a>
-    <div class="thumb-actions-right">
-      {% if ctx == "watch_later" %}
-      <button class="thumb-btn thumb-btn--danger queue-remove-btn" data-video-id="{{ video.video_id }}" title="Remove from queue">✕</button>
-      {% elif ctx != "hidden" %}
-      {% set in_wl = video.video_id in watch_later_ids %}
-      <button class="thumb-btn watch-later-btn"
-              data-video-id="{{ video.video_id }}"
-              title="{{ 'Already in Watch Later' if in_wl else 'Add to Watch Later' }}"
-              {% if in_wl %}disabled{% endif %}>⏱</button>
-      {% if ctx == "shelf" %}
-      <button class="thumb-btn thumb-btn--danger shelf-remove-btn" data-video-id="{{ video.video_id }}" title="Remove from Rediscover">✕</button>
-      {% endif %}
-      {% endif %}
-    </div>
-    {% if ctx != "hidden" %}
-    <button class="thumb-btn thumb-btn--first favorite-btn {% if video.is_favorite %}favorite-btn--active{% endif %}"
-            data-video-id="{{ video.video_id }}"
-            title="{{ 'Remove from favorites' if video.is_favorite else 'Add to favorites' }}">★</button>
-    <button class="thumb-btn thumb-btn--second watched-btn {% if video.is_watched %}watched-btn--active{% endif %}"
-            data-video-id="{{ video.video_id }}"
-            title="{{ 'Mark as unwatched' if video.is_watched else 'Mark as watched' }}">&#10003;</button>
+    {% if video.duration_seconds %}<span class="duration-overlay">{{ video.duration_seconds | duration }}</span>{% endif %}
+    {% if place == "watch_later" %}<span class="queue-position-badge">{{ position }}</span>{% endif %}
+    {% if video.fetch_status and video.fetch_status != 'ok' %}
+    <span class="status-badge status-badge--{{ video.fetch_status }}">
+      {%- if video.fetch_status == 'deleted' %}Deleted
+      {%- elif video.fetch_status == 'private' %}Private
+      {%- elif video.fetch_status == 'pending' %}Not checked yet
+      {%- else %}Unavailable{% endif -%}
+    </span>
     {% endif %}
   </div>
-
-  <div class="video-info">
-    <a href="{{ url_for('main.visit', video_id=video.video_id) }}" class="video-title" target="_blank" rel="noopener noreferrer">
-      {{ video.title or video.video_id }}
-    </a>
-
-    <div class="video-channel">
-      {% if video.channel_id %}
-      <a href="https://www.youtube.com/channel/{{ video.channel_id }}" class="channel-link" target="_blank" rel="noopener noreferrer">{{ video.channel_name or video.channel_id }}</a>
-      {% else %}
-      <span>{{ video.channel_name or '—' }}</span>
-      {% endif %}
-      {% if ctx == "main" and video.channel_name %}
-      <a href="{{ url_for('main.index', channel=video.channel_name) }}" class="channel-filter-icon" title="Filter by {{ video.channel_name }}">
-        <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M4.25 5.61C6.27 8.2 10 13 10 13v6c0 .55.45 1 1 1h2c.55 0 1-.45 1-1v-6s3.72-4.8 5.74-7.39A.998.998 0 0 0 18.95 4H5.04a1 1 0 0 0-.79 1.61z"/>
-        </svg>
-      </a>
-      {% endif %}
-    </div>
-
-    {# Base meta row — identical on every card #}
-    <div class="video-meta">
-      <span title="YouTube views{% if video.personal_view_count %} · opened {{ video.personal_view_count }}× from Airchivist{% endif %}">{{ video.yt_view_count | view_count }}{% if video.personal_view_count %} [{{ video.personal_view_count }}]{% endif %} views</span>
-      <span title="Published {{ video.date_published[:10] if video.date_published else 'unknown' }}">{{ video.date_published | date }}</span>
-      <span title="Added to library {{ video.date_added[:10] if video.date_added else 'unknown' }}">{{ video.date_added | date }}</span>
-      {% if video.date_last_viewed %}<span title="Last opened from Airchivist {{ video.date_last_viewed[:10] }}">{{ video.date_last_viewed | date }}</span>{% endif %}
-    </div>
-
-    {# Secondary meta line — context-specific #}
-    {% if ctx == "shelf" %}
-    <p class="card-secondary-meta">{{ video | shelf_reason }}</p>
-    {% elif ctx == "watch_later" and video.queue_added_at %}
-    <p class="card-secondary-meta">Queued {{ video.queue_added_at | date }}</p>
-    {% elif ctx == "hidden" and video.date_hidden %}
-    <p class="card-secondary-meta">Archived {{ video.date_hidden | date }}</p>
-    {% endif %}
-
-    {% include "_tag_pills.html" %}
-
-    {% if ctx == "hidden" %}
-    <div class="hidden-actions">
-      <form action="{{ url_for('main.video_unhide', video_id=video.video_id) }}" method="post" style="display:inline">
-        <button type="submit" class="btn-restore">Restore</button>
-      </form>
-      <form action="{{ url_for('main.video_delete', video_id=video.video_id) }}" method="post" style="display:inline"
-            data-confirm-delete>
-        <button type="submit" class="btn-delete">Delete permanently</button>
-      </form>
-    </div>
-    {% endif %}
-
+  <div class="video-heading">
+    <h3><a href="{{ visit }}" class="video-title" target="_blank" rel="noopener noreferrer" data-visit draggable="false">{{ name }}</a></h3>
+    <button type="button" class="more-btn" data-act="menu" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for {{ name }}">•••</button>
   </div>
-
-</div>
+  {% if video.channel_name %}
+  <a href="{{ url_for('main.index', channel=video.channel_name) }}" class="video-channel" draggable="false">{{ video.channel_name }}</a>
+  {% endif %}
+  <p class="video-stats">{{ video | card_stats(place, sort_by) }}</p>
+  {% include "_tag_pills.html" %}
+  {% if place == "archived" %}<button type="button" class="secondary-btn" data-act="restore">Restore</button>{% endif %}
+</article>

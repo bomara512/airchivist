@@ -254,18 +254,19 @@ class TestCards:
     V = "/videos/aaaaaaaaaa1/tags"
 
     def test_add_remove_put_back(self, client):
-        assert 'data-tag-name="food"' in post(client, f"{self.V}/add", {"name": " Food"}).json["pills"]
+        pills = post(client, f"{self.V}/add", {"name": " Food"}).json["pills"]
+        assert ">food</a>" in pills and ">+1</button>" in pills
         assert client.get(self.V).json["shown"][0]["by_hand"] is True
         pills = post(client, f"{self.V}/remove", {"tag_id": MUSIC}).json["pills"]
-        assert 'data-tag-name="music"' not in pills
+        assert ">food</a>" in pills and "+1" not in pills
         assert client.get(self.V).json["removed"] == [{"id": MUSIC, "name": "music"}]
-        assert 'data-tag-name="music"' in post(client, f"{self.V}/add", {"name": "music"}).json["pills"]
+        assert ">+1</button>" in post(client, f"{self.V}/add", {"name": "music"}).json["pills"]
         assert client.get(self.V).json["removed"] == []
 
     def test_put_back_works_where_nothing_includes_it_now(self, client):
         post(client, f"{self.V}/remove", {"tag_id": MUSIC})
         act(client, "exclude", ["guitar"], tag_id=MUSIC)
-        assert 'data-tag-name="music"' in post(client, f"{self.V}/add", {"name": "music"}).json["pills"]
+        assert ">music</a>" in post(client, f"{self.V}/add", {"name": "music"}).json["pills"]
 
     def test_an_unknown_name_needs_create(self, client):
         resp = post(client, f"{self.V}/add", {"name": "muisc"})

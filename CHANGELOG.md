@@ -6,6 +6,22 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate �
 
 ## 2026-12-29
 
+### feat: one menu for every video action, with Undo
+
+Second step of the new look. The icons over the pictures are gone. Each card has a ••• menu, which a right-click
+also opens, and each action can be undone. "Edit tags" replaces the separate right-click menus.
+
+- Pro: browsing shows pictures and titles, not controls, and everything works from the keyboard.
+- Pro: Watch Later can be reordered without dragging, and dragged by the picture.
+- Pro: archiving a video now also takes it out of Rediscover and closes the gap in Watch Later.
+- Pro: a favorite now shows as one in Rediscover and Watch Later. Both queries had left it out.
+- Con: nothing on a card shows that it is a favorite or queued until its menu is open. The user chose this.
+- Con: favoriting takes two clicks instead of one.
+- Changed: favoriting only favorites. It no longer marks a video watched or takes it out of a list.
+- Removed: marking a video watched by hand. A video is "opened" when it was opened from Airchivist; ones only
+  marked by hand count as not opened again. The old marks stay in the database, unused.
+- Removed: "Open Tag" on a card's tag. The tag still filters the library.
+
 ### feat: new colors, a left menu and page starts
 
 First step of the new look (`docs/superpowers/specs/2026-12-29-new-look-design.md`).

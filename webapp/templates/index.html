@@ -172,6 +172,8 @@
     if (e.detail.target && e.detail.target.id === 'shelf-carousel') shelf.redraw();
   });
 
+  document.addEventListener('cards-changed', function () { shelf.redraw(); });
+
   // Collapsed while a filter or search is active. A click on the label is a temporary peek:
   // the next filter, sort or search change sets it again. Looked up on every call, because
   // htmx's out-of-band swap replaces this element.

@@ -41,7 +41,7 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 | `webapp/timeutil.py` | `as_utc()`, shared by `filters.py` and the DB layer |
 | `webapp/db/` | Every SQL statement, by domain (below) |
 | `webapp/templates/` | One template per page; names starting with `_` are partials |
-| `webapp/static/` | `style.css`; `tags.js` (tag page), `card-menus.js` (right-click menus), `tag-shared.js` (used by both), `channels.js`, `shelf.js` (Rediscover and Explore); `htmx.min.js`, vendored so nothing loads from a CDN |
+| `webapp/static/` | `style.css`; `tags.js` (tag page), `video-cards.js` with `menu.js`, `tag-panel.js` and `notice.js` (video cards), `tag-shared.js` (used by both), `channels.js`, `shelf.js` (Rediscover and Explore); `htmx.min.js`, vendored so nothing loads from a CDN |
 
 ---
 
@@ -84,9 +84,14 @@ Signatures are in the code; these are the points it doesn't make obvious.
 
 - `delete_tag` stops a row being a Tag and never deletes it, because the same row is also a YouTube tag.
 - `add_video_tag` and `remove_video_tag` record hand edits. `link_youtube_tag` records a YouTube tag.
-- `set_watched` only sets `is_watched`, never `personal_view_count`. `is_watched` is what "unwatched" means
-  everywhere: the filter, the Rediscover pool and the card's ✓. It was filled once from
-  `personal_view_count > 0`, only when the column was first added, so a video marked unwatched stays so.
+- `video_changes.py` holds what the user does to a video. `change_video(conn, id, change)` makes one change in
+  one transaction and returns what it altered; `put_back` restores exactly that, which is how Undo works.
+  Lists may have changed in between: a place past the end goes last, a video already back isn't added twice,
+  and a newer Rediscover set is left alone. The extension's routes use the same code, so archiving takes a
+  video out of Watch Later and Rediscover wherever it is done.
+- Watch Later is always saved whole, so its positions are 1 to n whatever was stored before.
+- "Not opened" means `personal_view_count = 0` everywhere. Until 2026-12-29 a video could also be marked
+  watched by hand, in `is_watched`. That column is left in place but nothing reads it.
 - `init_webapp_tables` renames old columns (`is_favourite`, `is_starred`, both now `is_favorite`) before adding
   missing ones, so that a renamed column counts as present. It checks for the old column rather than
   trying the rename and ignoring errors, which could hide a real failure and lose every favorite.
@@ -97,14 +102,14 @@ Signatures are in the code; these are the points it doesn't make obvious.
 
 `_build_where` also accepts four quick-filter params, alongside the existing `favorites_only`:
 
-- `unwatched_only: bool` — adds `v.is_watched = 0`.
+- `unwatched_only: bool` — adds `v.personal_view_count = 0`.
 - `duration: str | None` — one of `"short"`, `"medium"`, `"long"`, looked up in the `_DURATION_BUCKETS` allow-list (`short` < 5 min, `medium` 5–20 min, `long` >= 20 min, all on `v.duration_seconds`). A video with a NULL `duration_seconds` matches none of the three buckets — accepted, since guessing a bucket for missing data would be more misleading than omitting it.
 - `added_within: int | None` — one of `7`, `30`, `90`, `365` (days), validated against the `_ADDED_WITHIN_DAYS` frozenset, then applied as `v.date_added >= date('now', '-N days')`.
 - `fetch_status: str | None` — one of `"ok"`, `"dead"`, `"deleted"`, `"private"`, `"error"`, looked up in the `_FETCH_STATUS_CLAUSES` allow-list. `"dead"` is `COALESCE(v.fetch_status, '') != 'ok'` — "show me everything the refresh (see `docs/architecture/crawler.md`) found is no longer watchable" — and the three concrete statuses narrow further. The `COALESCE` is load-bearing, not defensive: SQL three-valued logic evaluates `NULL != 'ok'` to `NULL` rather than true, so a row whose `fetch_status` was never written was excluded from `"dead"` *and* from the default `"ok"` view — unreachable from the main list by any filter at all (fixed 2026-09-26). **This clause replaces the base status condition rather than appending to it.** The default "only watchable videos" view is itself expressed as `_FETCH_STATUS_CLAUSES["ok"]`, so if a passed-in `fetch_status` clause were *appended* to a hardcoded `v.fetch_status = 'ok'` base clause, the two would conjoin into e.g. `fetch_status = 'ok' AND fetch_status = 'deleted'`, which no row can ever satisfy — the filter would silently return zero rows instead of erroring, and every test that only checks "the right rows came back" for the *other* filters would still pass, hiding the bug. `_build_where` picks exactly one status clause (the requested one, or `"ok"` if none was requested) and uses that alone.
 
 Both allow-lists — plus `_FETCH_STATUS_CLAUSES` — live next to `_build_where` in `webapp/db/videos.py`. As with `sort_by`, an unrecognized `duration`, `added_within`, or `fetch_status` raises `ValueError` rather than being interpolated — the `index` route's `try/except ValueError: abort(400)` (see below) turns that into an HTTP 400, e.g. `/?duration=epic`. `fetch_status` reaches the `index` route via `VideoListFilters.fetch_status` (see the toolbar section below) and a `<select name="fetch_status">`; cards whose own `fetch_status` is not `ok` also carry an availability badge (see "Availability badge" below), so a "dead" video is recognizable when mixed into a grouped or sorted view, not just when filtered to alone.
 
-`unwatched_first: bool` (on `get_all_videos` only, not `_build_where`) is not a filter — it doesn't exclude any videos. It's an ORDER BY modifier: when set, `v.is_watched ASC` is prepended to the ORDER BY, ahead of whichever `sort_by`/`sort_dir` is active, so all unwatched videos surface before watched ones while the chosen sort still governs order within each group. Same composition pattern as `group == "channel"` prepending `channel_name ASC` (see Grouping below) — both stack as ORDER BY prefixes rather than replacing the base sort.
+`unwatched_first: bool` (on `get_all_videos` only, not `_build_where`) is not a filter — it doesn't exclude any videos. It's an ORDER BY modifier: when set, `v.personal_view_count > 0` is prepended to the ORDER BY, ahead of whichever `sort_by`/`sort_dir` is active, so all unwatched videos surface before watched ones while the chosen sort still governs order within each group. Same composition pattern as `group == "channel"` prepending `channel_name ASC` (see Grouping below) — both stack as ORDER BY prefixes rather than replacing the base sort.
 
 The `search` filter matches against three sources, all using word-prefix regex (`\bterm`, case-insensitive):
 1. `v.title`
@@ -120,7 +125,7 @@ ALLOWED_SORT_COLUMNS = frozenset({
 })
 ```
 
-`record_visit` is one `UPDATE`: it adds 1 to `personal_view_count`, dates `date_last_viewed` and sets `is_watched`.
+`record_visit` adds 1 to `personal_view_count`, dates `date_last_viewed` and takes the video out of Rediscover.
 
 ---
 
@@ -271,7 +276,7 @@ A video's Tags are computed, not stored: the Tags that include any of its YouTub
 
 - **Sort and define Tags**: the tag page; see "Tag page" below.
 - **Grouped views**: the main list's `?group=channel` and `?group=tag` partition the current page in Python (see "Main View" above). Tag grouping keys off each video's canonical tags, not keyword matching; videos with no canonical tag land in an "Untagged" group.
-- **Tags on one video**: right-click a card; see "Card menus" below.
+- **Tags on one video**: Edit tags in a card's menu; see "Video cards" below.
 
 ### Removed: `tag_keywords`
 
@@ -294,7 +299,6 @@ connection per request in `g.db` (foreign keys on, `regexp` registered) and clos
 `refuse_other_websites` is registered before the connection is opened. Context processors give every
 template the header's counts, the Watch Later IDs and the Tag names.
 
-The header in `base.html` shows `N videos · N channels` (error count excluded; the channels are the bookmarked, unarchived ones); the toolbar no longer has a summary line.
 
 `sqlite3.Row` as the row factory lets templates access columns by name without converting to dicts.
 
@@ -302,20 +306,17 @@ The header in `base.html` shows `N videos · N channels` (error count excluded; 
 
 ## Routes
 
-Routes are defined in `webapp/routes.py` (blueprint `bp`, below) and `webapp/tag_routes.py` (blueprint `tags`, listed under "Tag page"). The latter answers everything about Tags, including the card menus.
+Routes are defined in `webapp/routes.py` (blueprint `bp`, below) and `webapp/tag_routes.py` (blueprint `tags`, listed under "Tag page"). The latter answers everything about Tags, including a video card's Edit tags panel.
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/` | Main view: card grid with filter controls; returns `_video_container.html` partial when `HX-Request` header is present |
 | GET | `/visit/<video_id>` | Record a view, redirect to YouTube URL |
-| POST | `/videos/<id>/mark-watched` | Calls `record_visit` without redirecting; 404 if video not found; returns 204 |
-| POST | `/videos/<id>/watched` | Toggles `videos.is_watched` via `set_watched`; 404 if video not found; returns `{"is_watched": bool}` |
-| POST | `/videos/<id>/favorite` | Toggles `videos.is_favorite` via `set_favorite`; 404 if video not found; returns `{"is_favorite": bool}` |
-| POST | `/videos/<id>/rediscover-shelf/remove` | Removes from the active shelf only — does not touch `personal_view_count`/`date_last_viewed`; 404 if video not found; returns 204 |
-| POST | `/videos/<id>/hide` | Soft-delete: set `is_hidden = 1`; 404 if video not found; returns 204 (used by right-click JS and extension) |
-| POST | `/videos/<id>/unhide` | Restore an archived video; redirects to `/hidden`, or 204 for the extension |
+| POST | `/videos/<id>/change` | `{"change": …}`, a `VideoChange`: favorite, queue, archive, take off Rediscover, or the opposite. Returns `{"was": …}`, `{}` inside if it was already so |
+| POST | `/videos/<id>/put-back` | `{"was": …}` as `change` returned it; 204 |
+| POST | `/videos/<id>/unhide` | Restore an archived video, for the extension (204); the pages use `change` |
 | POST | `/videos/<id>/delete` | Hard delete; `video_tags` rows cascade; answers as `unhide` does |
-| GET | `/hidden` | Hidden videos management page — Restore and Delete permanently per card |
+| GET | `/hidden` | Archived videos |
 | POST | `/rediscover-shelf/refresh` | A new Rediscover shelf |
 | GET | `/install` | The bookmarklet |
 | POST | `/api/add` | CORS. `{url}` → fetches and saves a video |
@@ -368,9 +369,9 @@ The tag routes are for Airchivist's own pages only (see "Other websites are refu
 
 **In the browser**: rows leave the list at once and the server's real state replaces the lists afterwards. Writes are sent one at a time in order, and nothing is reloaded while one is waiting, so fast repeated keys can't act on a row twice or bring back a stale list. 80 rows are drawn at first; Select all covers all of them. Everything done by dragging also has a button. Wording: a Tag *includes* YouTube tags, a video *has* a Tag, and a YouTube tag is *added to* or *moved between* Tags. Nothing "gives" a Tag; the user found that word unclear. Single keys do nothing while typing, with a dialog open, or when held down. Tags on the left are links, because Firefox may drag a button only by its text.
 
-### Card menus
+### Edit tags
 
-`card-menus.js`, from `base.html`, on every page with video cards. Right-clicking a Tag shows why it is there (`GET /videos/<id>/tags`), with Remove and Open Tag. Right-clicking a card offers Add tag, Archive, and Put back for each Tag removed by hand (the same request as adding it, so it returns even where no include covers the video now). `/videos/<id>/tags/add` answers 409 for an unknown name unless told to create it, so a typo can't make a Tag. Each returns the card's new pills, put into every copy of that card on the page.
+`tag-panel.js` opens from a video card's menu or its "+N". It lists the video's Tags with why each is there, those removed by hand with Put back (the same request as adding, so it returns even where no include covers the video now), and a box to add one. `/videos/<id>/tags/add` answers 409 for an unknown name unless told to create it, so a typo can't make a Tag. Each change returns the card's new pills, put into every copy of that card on the page.
 
 ### AI suggestions
 
@@ -405,27 +406,23 @@ the forced `tool_choice`, and the "did it actually call the tool" check.
 
 `.tag-pill`, on video cards, is the only pill: `--accent-soft`, `--accent`, `--font-size-sm`. The tag page lists rows instead of pills, because each needs a checkbox, a count and an action.
 
-### Main View (`index.html`)
+### Video cards
 
-**Layout**: Responsive card grid. Each card shows thumbnail, title, channel, YT views, date published, and times watched (if > 0). Thumbnail and title both link to `/visit/<video_id>` with `target="_blank" rel="noopener noreferrer"`, opening YouTube in a new tab.
+`_video_card.html` is every video's card. `place` says where it is: `list`, `favorites`, `rediscover`, `watch_later` or `archived`. It shows the picture, title, channel, one line of facts, the first Tag and "+N" for the rest.
 
-Card layout within `.video-info`:
-1. Title (`.video-title`)
-2. Channel name (`.video-channel`) — on its own line below the title
-3. Metadata row (`.video-meta`) — below the channel: view count · publish date · date added (no labels on either date). Personal view count is shown inline with the YouTube view count as `1,234 [5] views` when > 0, replacing a separate "Watched N×" item.
-4. Tag pills (`.video-tags`) — canonical tags only, each linking to `/?tag=<name>` to filter by that tag. Only rendered when the video has at least one canonical tag.
+- **Browsing shows no actions.** The user found icons on or beside the pictures too busy, and didn't need to see what is a favorite while browsing. Everything is in the ••• menu, shown when the card is pointed at or focused, and always on a touch screen. A right-click opens the same menu.
+- **The line of facts** is `card_stats` in `webapp/filters.py`: when the video was saved and whether it was opened, unless the place or the sort makes something else matter ("Queued 3 days ago", "1.2M views").
+- **Every change can be undone** for 6 seconds, longer while the message is pointed at. Changes are sent one at a time, in order. Favorites and Watch Later are marked before the answer comes, so a quick second click asks for the opposite; a failure sets them back.
+- **A card leaves** only a list it no longer belongs to. `takeOut` in `video-cards.js` removes it, moves the keyboard to the next card, and returns how to put it back. If the list was replaced meanwhile, Undo asks for it again. Favoriting removes nothing: until 2026-12-29 it also marked the video watched and took it out of Rediscover or Watch Later.
+- The channel's name shows its videos in the library. Its YouTube page is in the menu.
+- The picture repeats the title's link, so the keyboard and screen readers skip it.
+- **Every query that feeds a card must select `is_favorite` and `fetch_status`.** A missing column is silently false in a template, so the menu or the badge would be wrong with no error.
 
-Titles, channel names and header links underline on hover and keep their color. They used to turn red, which could be mistaken for the extension's red "archived" titles on YouTube.
-
-The channel name links to `https://www.youtube.com/channel/<channel_id>` (opens in a new tab); if `channel_id` is absent it renders as plain text. A small funnel icon (`.channel-filter-icon`) sits beside the channel name; clicking it navigates to `/?channel=<name>` (full page load so the channel select in the toolbar reflects the active filter). The icon is dim by default and turns red on hover.
-
-**Thumbnail overlay buttons** (`.thumb-wrap`, hidden until hover except when active): every one is a `.thumb-btn`, also visible on keyboard focus and on touch screens. The top-left corner holds `.favorite-btn` (★, `#f5c518` when active) and, immediately to its right, `.watched-btn` (&#10003;, `#4caf50` when active) — both `position: absolute`, `top: 6px`, at `left: 6px` and `left: 2.6rem` respectively. Top-right corner (`.thumb-actions-right`) holds the context-specific Watch Later / remove buttons. Each button POSTs to its own toggle route and updates every `.favorite-btn`/`.watched-btn` sharing the same `data-video-id` (handles carousel clones on the rediscover shelf) via the shared click-delegation handlers in `base.html`. Favoriting from the rediscover shelf or watch-later list additionally calls `mark-watched` and removes the card from that list — the watched button itself has no such side effect, it only flips the flag in place.
-
-**Duration overlay**: Video duration is displayed as a pill badge in the bottom-right corner of the thumbnail (YouTube-style), using `position: absolute` inside the `position: relative` `.thumb-link`. Only rendered when `duration_seconds` is non-null.
-
-**Availability badge** (`.status-badge`): rendered in the thumbnail's bottom-left corner whenever the card's *own* `video.fetch_status` is set and is not `'ok'` — a property of the row, not of the active filter, so a dead video is recognizable wherever it appears (filtered to alone, mixed into a grouped or sorted view, on the Archived page, in the Watch Later queue, or on the Rediscover shelf) and not only when `?fetch_status=` is set. **Every query that feeds a card must select `fetch_status`.** The guard is a truthiness check, so a query that omits the column hands Jinja an `Undefined`, which is falsy, and the badge silently does not render — no error anywhere. `get_watch_later_queue` and `get_current_rediscover_shelf` select explicit column lists and both omitted it until 2026-09-26, which meant the two surfaces that say "watch this next" were the two that never showed the badge; the shelf persists 7 days, so the app would actively recommend a video a refresh had already found dead. `get_hidden_videos` and `_build_where`'s queries select `v.*` and were unaffected. Four labels: `deleted` → "Deleted", `private` → "Private", `pending` → "Not checked yet", anything else → "Unavailable" (the `else` branch deliberately catches `error` *and* any future status the crawler adds, so a new value degrades to a generic badge rather than no badge). `pending` gets its own branch because it means *nobody has looked yet* — rendering it as "Unavailable" claimed something the app does not know, and was indistinguishable from a real fetch failure. The status is also emitted as a modifier class (`.status-badge--deleted`) so each gets its own color. Bottom-left is the one free thumbnail corner: `.duration-overlay` is `bottom: 4px; right: 4px` and `.queue-position-badge` is `top: 4px; left: 4px`, so the three never overlap; the badge is `pointer-events: none` so it cannot swallow a click meant for the thumbnail link beneath it.
+**Availability badge** (`.status-badge`): rendered in the thumbnail's bottom-left corner whenever the card's *own* `video.fetch_status` is set and is not `'ok'` — a property of the row, not of the active filter, so a dead video is recognizable wherever it appears (filtered to alone, mixed into a grouped or sorted view, on the Archived page, in the Watch Later queue, or on the Rediscover shelf) and not only when `?fetch_status=` is set. **Every query that feeds a card must select `fetch_status`.** The guard is a truthiness check, so a query that omits the column hands Jinja an `Undefined`, which is falsy, and the badge silently does not render — no error anywhere. `get_watch_later_queue` and `get_current_rediscover_shelf` select explicit column lists and both omitted it until 2026-09-26, which meant the two surfaces that say "watch this next" were the two that never showed the badge; the shelf persists 7 days, so the app would actively recommend a video a refresh had already found dead. `get_hidden_videos` and `_build_where`'s queries select `v.*` and were unaffected. Four labels: `deleted` → "Deleted", `private` → "Private", `pending` → "Not checked yet", anything else → "Unavailable" (the `else` branch deliberately catches `error` *and* any future status the crawler adds, so a new value degrades to a generic badge rather than no badge). `pending` gets its own branch because it means *nobody has looked yet* — rendering it as "Unavailable" claimed something the app does not know, and was indistinguishable from a real fetch failure. The status is also emitted as a modifier class (`.status-badge--deleted`) so each gets its own color. Bottom-left is the one free thumbnail corner: `.duration-overlay` is bottom right and `.queue-position-badge` top left, so the three never overlap; the badge is `pointer-events: none` so it cannot swallow a click meant for the thumbnail link beneath it.
 
 The four background/foreground pairs are **literal hex values, not design tokens**, and a comment in `style.css` says so. This is the explicit exception in `CLAUDE.md`'s design-token rule for "a status badge's own background+foreground pair": a "Deleted" badge has to read as a warning in *both* the dark and light themes, so its colors must be intentionally theme-invariant — routing them through `:root` variables with per-theme overrides would let them flip and defeat the point. Font size and weight still use `var(--font-size-xs)` / `var(--font-weight-semibold)` like every other overlay.
+
+### Main View (`index.html`)
 
 **Filter controls** (above the grid, no Apply button):
 
@@ -469,13 +466,8 @@ All four persist across pagination the same way the existing filters do, since `
 
 Both modes produce a list of `{"tag": {"name": label}, "videos": [...]}` dicts consumed by the same `_video_container.html` partial. Pagination is applied at the video level before grouping, so a group may span pages if the library is large. Both live in `group_videos(videos, group)` in `webapp/video_filters.py`, not in the route.
 
-**Rediscover shelf copy**: the two user-facing strings the shelf renders live in
-`webapp/filters.py`, not in the DB layer or the route. `shelf_expires_label(expires_at)`
-is the "Refreshes automatically in …" value; `last_viewed_reason(personal_view_count,
-date_last_viewed)` is a card's "why am I seeing this" line, exposed to templates via the
-one-argument `shelf_reason` Jinja filter (a Jinja filter receives only the piped value,
-so the wrapper reads both fields off the row). `get_current_rediscover_shelf` returns data
-only — it stopped writing a `reason` string into each row on 2026-09-25.
+**Rediscover shelf copy**: `shelf_expires_label(expires_at)` in `webapp/filters.py` is the
+"Refreshes automatically in …" value. `get_current_rediscover_shelf` returns data only.
 
 - **Every** site that reads a stored timestamp goes through `as_utc()` in
   `webapp/timeutil.py`, which treats a missing UTC offset as UTC. Everything in the app
@@ -550,23 +542,18 @@ before 2026-09-25.
   `/channels` has no pages: see "The Channels page".
 - Filter changes still reset to page 1 (page is not a form field).
 
-### Watch Later Drag-to-Reorder
+### Watch Later order
 
-Cards on `/watch-later` carry `draggable="true"` (set only for `context="watch_later"` in `_video_card.html`). All drag handling is a single delegated listener block in `base.html`, using the native HTML5 drag-and-drop API — no vendored sortable library — consistent with the project's zero-JS-dependency convention.
-
-- `dragstart` is cancelled (`e.preventDefault()`) when the originating target is inside an `<a>` or `<button>`, so clicking the thumbnail link, title, tag pills, or the remove button still works; the rest of the card (meta row, secondary-meta line, whitespace) is the effective drag handle.
-- `dragover` reorders the DOM live using **index comparison**, not cursor Y-position-within-target-rect: if the dragged card's current index is before the hovered card's index, it's moved after the hovered card; otherwise moved before it. This is layout-agnostic and works correctly for the CSS grid (`auto-fill` columns) the queue uses — a midpoint-of-target-rect heuristic would only work for single-column lists.
-- `dragend` reindexes the `.queue-position-badge` numbers from DOM order and POSTs the final 1-indexed position to `/videos/<id>/watch-later/reorder`, which calls the existing `reorder_watch_later` DB function.
-- No optimistic-rollback handling on request failure — same trade-off already accepted elsewhere on this page (e.g. queue-remove).
+A card can be dragged from anywhere on it, picture included, with the browser's own drag and drop. Move to top, Move up and Move down in its menu do the same by keyboard. The list reorders while dragging by comparing positions rather than where the pointer is on a card, which works in a grid as well as a column. The new position is sent on dropping; if that fails the card goes back.
 
 ### Template partials
 
 | File | Purpose |
 |---|---|
 | `base.html` | Shared layout, nav (includes video/channel count; shows an "Archived" link when anything is) |
-| `index.html` | Filter toolbar + Rediscover shelf + `{% include %}` of `_video_container.html` + `#video-card-menu` right-click context menu |
+| `index.html` | Filter toolbar + Rediscover shelf + `{% include %}` of `_video_container.html` |
 | `_video_container.html` | Swapped by HTMX; defines `#video-container` and renders flat grid or grouped sections, plus the `#rediscover-filter-state` OOB marker |
-| `_video_card.html` | Single card; carries `data-video-id` for right-click hide |
+| `_video_card.html` | Every video's card; see "Video cards" |
 | `hidden.html` | Archived videos: Restore and Delete permanently |
 | `channels.html`, `channels-archived.html` | The Channels page and its archive; `_channel_card.html` is every channel's card |
 | `tags.html` | Shell of the tag page; `tags.js` draws it |
@@ -574,7 +561,7 @@ Cards on `/watch-later` carry `draggable="true"` (set only for `context="watch_l
 
 ### Accessibility and Usability Notes
 
-- Thumbnail `<img>` tags include `alt` text from the video title with `loading="lazy"`.
+- A video's picture has empty `alt` text, because the title beside it says the same.
 - No external fonts or icon libraries. No network dependencies for local use.
 - Broken thumbnails fall back to a CSS placeholder `div`.
 

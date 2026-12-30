@@ -5,7 +5,7 @@
 - ~~Back up the library with one command~~ — `airchivist-web --backup` and `--restore`, 2026-12-28
 
 - ~~Watch Later queue — ordered list of videos to watch next, browse on dedicated page, add from main list or rediscover shelf~~
-- ~~"Watched" toggle — mark a video as fully watched without clicking through to YouTube~~
+- ~~"Watched" toggle — mark a video as fully watched without clicking through to YouTube~~ — removed 2026-12-29: a video is opened or it isn't
 - ~~"Unwatched only" filter (is_watched = 0)~~
 - ~~Sort by unwatched first~~
 - ~~Date range filter (e.g. added in the last 30 days)~~
@@ -101,6 +101,12 @@ Items identified in the 2026-06-07 architectural review. Completed items are str
 
 - [ ] Proper migrations table — replace the ALTER TABLE wrapped in try/except with a tracked migration history. Pairs with unifying the two persistence layers (`crawler.Datastore` vs `webapp/db/*`), deliberately deferred out of the 2026-09-24 code-quality plan — see that spec's "Out of scope" section for the full knot
 - [ ] Background processing for blocking operations — `fetch_metadata` (yt-dlp, ~2–5s) and LLM calls (~3–10s) both block a Flask worker thread synchronously
+
+- [ ] Work in every browser, not just Firefox (asked for 2026-12-29). Checked that day:
+  - **Extension: most of the work.** It is a Manifest V2 add-on using `browser.*` and `browser_action`; Chrome, Edge and Brave need Manifest V3, a service worker and `chrome.*`, and don't take an SVG icon. Safari also needs an Xcode wrapper and has no bookmarks API, so "add a browser bookmark" would have to be optional there.
+  - **Web app: one line.** `webapp/callers.py` accepts only `moz-extension://` addresses, so any other browser's extension is refused.
+  - **Import: probably little.** The HTML export is the format every browser writes, but only Firefox's has been tried. The JSON reader is for Firefox's backup only. The README and `--help` say "Firefox bookmarks".
+  - **Pages:** not checked outside Firefox and Chromium.
 
 ### Lowest priority
 

@@ -3,15 +3,12 @@
 {% block heading %}Watch Later{% endblock %}
 
 {% block content %}
-{% if queue %}
-<div class="watch-later-list">
+<div class="video-grid">
   {% for video in queue %}
-  {% with context="watch_later", position=loop.index %}
+  {% with place="watch_later", position=loop.index %}
   {% include "_video_card.html" %}
   {% endwith %}
   {% endfor %}
 </div>
-{% else %}
 <p class="empty-state">Nothing in your queue yet. Add videos from the library or from Rediscover.</p>
-{% endif %}
 {% endblock %}

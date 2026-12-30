@@ -57,11 +57,11 @@ def _video_pk(conn: sqlite3.Connection, video_id: str) -> int | None:
 
 
 def _to_video_dicts(rows) -> list[dict]:
-    """Row objects to plain dicts, with a NULL `tags` column normalized to ""."""
+    """Row objects to plain dicts, with a NULL `tags` column normalized to "", and otherwise sorted."""
     result = []
     for row in rows:
         d = dict(row)
-        d["tags"] = d.get("tags") or ""
+        d["tags"] = ",".join(sorted((d.get("tags") or "").split(",")))
         result.append(d)
     return result
 
@@ -107,7 +107,7 @@ def _build_where(*, channel=None, tag=None, search=None, favorites_only=False,
     if favorites_only:
         clauses.append("v.is_favorite = 1")
     if unwatched_only:
-        clauses.append("v.is_watched = 0")
+        clauses.append("v.personal_view_count = 0")
     if duration is not None:
         if duration not in _DURATION_BUCKETS:
             raise ValueError(f"Invalid duration: {duration!r}")
@@ -119,22 +119,6 @@ def _build_where(*, channel=None, tag=None, search=None, favorites_only=False,
         params.append(f"-{added_within} days")
     where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     return where_sql, params
-
-
-def set_favorite(conn: sqlite3.Connection, video_id: str, value: bool) -> None:
-    conn.execute(
-        "UPDATE videos SET is_favorite = ? WHERE video_id = ?",
-        (1 if value else 0, video_id),
-    )
-    conn.commit()
-
-
-def set_watched(conn: sqlite3.Connection, video_id: str, value: bool) -> None:
-    conn.execute(
-        "UPDATE videos SET is_watched = ? WHERE video_id = ?",
-        (1 if value else 0, video_id),
-    )
-    conn.commit()
 
 
 def get_all_videos(
@@ -174,7 +158,7 @@ def get_all_videos(
     if group == "channel":
         order_sql = f"v.channel_name ASC, {order_sql}"
     if unwatched_first:
-        order_sql = f"v.is_watched ASC, {order_sql}"
+        order_sql = f"v.personal_view_count > 0, {order_sql}"
 
     sql = f"""
         SELECT v.*, {_TAGS_SELECT}
@@ -253,39 +237,6 @@ def get_counts(conn: sqlite3.Connection) -> dict[str, int]:
     }
 
 
-def _remove_from_rediscover_shelf(conn: sqlite3.Connection, video_id: str) -> None:
-    """Remove a single video from the active shelf's video_ids JSON (no commit)."""
-    row = conn.execute(
-        "SELECT id, video_ids FROM rediscover_shelf ORDER BY generated_at DESC LIMIT 1"
-    ).fetchone()
-    if not row:
-        return
-    video_ids = json.loads(row["video_ids"])
-    if video_id in video_ids:
-        video_ids = [v for v in video_ids if v != video_id]
-        conn.execute(
-            "UPDATE rediscover_shelf SET video_ids = ? WHERE id = ?",
-            (json.dumps(video_ids), row["id"]),
-        )
-
-
-def remove_from_rediscover_shelf(conn: sqlite3.Connection, video_id: str) -> None:
-    """Remove a video from the active rediscover shelf only — no view count or last-viewed change."""
-    _remove_from_rediscover_shelf(conn, video_id)
-    conn.commit()
-
-
-def record_visit(conn: sqlite3.Connection, video_id: str) -> None:
-    now = datetime.now(UTC).isoformat()
-    conn.execute(
-        "UPDATE videos SET personal_view_count = personal_view_count + 1, "
-        "date_last_viewed = ?, is_watched = 1 WHERE video_id = ?",
-        (now, video_id),
-    )
-    _remove_from_rediscover_shelf(conn, video_id)
-    conn.commit()
-
-
 def add_video(
     conn: sqlite3.Connection,
     video_id: str,
@@ -332,26 +283,6 @@ def add_video(
         link_youtube_tag(conn, video_id, name)
 
 
-def hide_video(conn: sqlite3.Connection, video_id: str) -> None:
-    now = datetime.now(UTC).isoformat()
-    conn.execute(
-        "UPDATE videos SET is_hidden = 1, date_hidden = ? WHERE video_id = ?",
-        (now, video_id),
-    )
-    # Remove from watch later — hidden videos shouldn't remain queued
-    conn.execute("""
-        DELETE FROM watch_later WHERE video_id_fk = (
-            SELECT id FROM videos WHERE video_id = ?
-        )
-    """, (video_id,))
-    conn.commit()
-
-
-def unhide_video(conn: sqlite3.Connection, video_id: str) -> None:
-    conn.execute("UPDATE videos SET is_hidden = 0 WHERE video_id = ?", (video_id,))
-    conn.commit()
-
-
 def delete_video(conn: sqlite3.Connection, video_id: str) -> None:
     conn.execute("DELETE FROM videos WHERE video_id = ?", (video_id,))
     conn.commit()
@@ -394,20 +325,20 @@ def count_hidden_videos(conn: sqlite3.Connection) -> int:
 def generate_rediscover_shelf(conn: sqlite3.Connection) -> None:
     """Generate a new rediscover shelf and write it to the DB.
 
-    Prioritizes unwatched (is_watched = 0), then falls back to oldest-viewed.
+    The pool lists never-opened videos first, then those opened longest ago.
     """
     now = datetime.now(UTC)
     expires_at = now + timedelta(days=7)
 
     unwatched = conn.execute("""
         SELECT id, video_id FROM videos
-        WHERE is_watched = 0 AND fetch_status = 'ok' AND is_hidden = 0
+        WHERE personal_view_count = 0 AND fetch_status = 'ok' AND is_hidden = 0
         ORDER BY date_added ASC
     """).fetchall()
 
     viewed = conn.execute("""
         SELECT id, video_id FROM videos
-        WHERE is_watched = 1 AND fetch_status = 'ok' AND is_hidden = 0
+        WHERE personal_view_count > 0 AND fetch_status = 'ok' AND is_hidden = 0
         ORDER BY date_last_viewed ASC
     """).fetchall()
 
@@ -448,7 +379,7 @@ def get_current_rediscover_shelf(conn: sqlite3.Connection) -> dict[str, Any]:
     rows = conn.execute(f"""
         SELECT v.video_id, v.title, v.channel_name, v.channel_id, v.thumbnail_url,
                v.yt_view_count, v.duration_seconds, v.date_published, v.date_added,
-               v.personal_view_count, v.date_last_viewed, v.is_watched,
+               v.personal_view_count, v.date_last_viewed, v.is_favorite,
                -- fetch_status is what _video_card.html's badge guard reads. The
                -- shelf lives 7 days, so a refresh can kill a video
                -- mid-shelf; omit this and the card silently sees Jinja Undefined
@@ -462,7 +393,7 @@ def get_current_rediscover_shelf(conn: sqlite3.Connection) -> dict[str, Any]:
     """, video_ids).fetchall()
 
     # The card's "why am I seeing this" line is presentation, built by the
-    # `shelf_reason` Jinja filter from personal_view_count + date_last_viewed.
+    # `card_stats` Jinja filter from personal_view_count + date_last_viewed.
     video_dict = {v["video_id"]: v for v in _to_video_dicts(rows)}
 
     ordered_videos = [video_dict[vid] for vid in video_ids if vid in video_dict]
@@ -475,68 +406,12 @@ def refresh_rediscover_shelf(conn: sqlite3.Connection) -> dict[str, Any]:
     return get_current_rediscover_shelf(conn)
 
 
-def add_to_watch_later(conn: sqlite3.Connection, video_id: str) -> bool:
-    """Add a video to the watch later queue. Returns True if added, False if already in queue."""
-    pk = _video_pk(conn, video_id)
-    if pk is None:
-        return False
-
-    # Check if already in queue
-    existing = conn.execute(
-        "SELECT id FROM watch_later WHERE video_id_fk = ?", (pk,)
-    ).fetchone()
-    if existing:
-        return False
-
-    # Get the next position
-    max_pos = conn.execute(
-        "SELECT MAX(position) FROM watch_later"
-    ).fetchone()[0] or 0
-
-    now = datetime.now(UTC).isoformat()
-    conn.execute(
-        "INSERT INTO watch_later (video_id_fk, position, added_at) VALUES (?, ?, ?)",
-        (pk, max_pos + 1, now),
-    )
-    _remove_from_rediscover_shelf(conn, video_id)
-    conn.commit()
-    return True
-
-
-def remove_from_watch_later(conn: sqlite3.Connection, video_id: str) -> bool:
-    """Remove a video from the watch later queue. Returns True if removed, False if not found."""
-    pk = _video_pk(conn, video_id)
-    if pk is None:
-        return False
-
-    # Get the position being removed
-    row = conn.execute(
-        "SELECT position FROM watch_later WHERE video_id_fk = ?", (pk,)
-    ).fetchone()
-    if not row:
-        return False
-
-    pos = row[0]
-
-    # Delete the video
-    conn.execute(
-        "DELETE FROM watch_later WHERE video_id_fk = ?", (pk,)
-    )
-
-    # Shift down positions after the deleted one
-    conn.execute(
-        "UPDATE watch_later SET position = position - 1 WHERE position > ?", (pos,)
-    )
-    conn.commit()
-    return True
-
-
 def get_watch_later_queue(conn: sqlite3.Connection) -> list[dict]:
     """Get all videos in the watch later queue, ordered by position."""
     rows = conn.execute(f"""
         SELECT v.video_id, v.title, v.channel_name, v.channel_id, v.thumbnail_url,
                v.yt_view_count, v.personal_view_count, v.duration_seconds,
-               v.date_published, v.date_added,
+               v.date_published, v.date_added, v.is_favorite,
                -- See get_current_rediscover_shelf: the badge guard in
                -- _video_card.html needs this column or it fails open.
                v.fetch_status,
@@ -570,45 +445,3 @@ def is_in_watch_later(conn: sqlite3.Connection, video_id: str) -> bool:
         "SELECT id FROM watch_later WHERE video_id_fk = ?", (pk,)
     ).fetchone()
     return row is not None
-
-
-def reorder_watch_later(conn: sqlite3.Connection, video_id: str, new_position: int) -> bool:
-    """Move a video to a new position in the queue. Returns True if moved, False if video not found."""
-    pk = _video_pk(conn, video_id)
-    if pk is None:
-        return False
-
-    row = conn.execute(
-        "SELECT position FROM watch_later WHERE video_id_fk = ?", (pk,)
-    ).fetchone()
-    if not row:
-        return False
-
-    old_pos = row[0]
-    if old_pos == new_position:
-        return True  # No change needed
-
-    # Get queue size
-    queue_size = conn.execute("SELECT COUNT(*) FROM watch_later").fetchone()[0]
-    new_position = max(1, min(new_position, queue_size))  # Clamp to valid range
-
-    if old_pos < new_position:
-        # Moving down: shift items between old and new up
-        conn.execute(
-            "UPDATE watch_later SET position = position - 1 WHERE position > ? AND position <= ?",
-            (old_pos, new_position),
-        )
-    else:
-        # Moving up: shift items between new and old down
-        conn.execute(
-            "UPDATE watch_later SET position = position + 1 WHERE position >= ? AND position < ?",
-            (new_position, old_pos),
-        )
-
-    # Set the video to its new position
-    conn.execute(
-        "UPDATE watch_later SET position = ? WHERE video_id_fk = ?",
-        (new_position, pk),
-    )
-    conn.commit()
-    return True

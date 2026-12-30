@@ -18,12 +18,13 @@
   </form>
 </div>
 
-{% if videos %}
-<div class="video-grid hidden-videos-grid">
+<div class="video-grid">
   {% for video in videos %}
-  {% with context="hidden" %}{% include "_video_card.html" %}{% endwith %}
+  {% with place="archived" %}{% include "_video_card.html" %}{% endwith %}
   {% endfor %}
 </div>
+
+<p class="empty-state">No archived videos.</p>
 
 {% if total_pages > 1 %}
 <nav class="pagination">
@@ -33,7 +34,4 @@
 </nav>
 {% endif %}
 
-{% else %}
-<p class="empty-state">No archived videos.</p>
-{% endif %}
 {% endblock %}
