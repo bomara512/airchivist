@@ -1,3 +1,5 @@
+import html
+import json
 import re
 import sqlite3
 from contextlib import closing
@@ -28,10 +30,6 @@ class TestIndexRoute:
         resp = client.get("/")
         assert b"Guitar Lesson 1" in resp.data
 
-    def test_sort_by_query_param(self, client):
-        resp = client.get("/?sort_by=title&sort_dir=asc")
-        assert resp.status_code == 200
-
     def test_channel_filter(self, client):
         resp = client.get("/?channel=GuitarChannel")
         assert resp.status_code == 200
@@ -47,81 +45,21 @@ class TestIndexRoute:
         assert resp.status_code == 200
         assert b"Thai Food Recipe" in resp.data
 
-    def test_invalid_sort_returns_400(self, client):
-        resp = client.get("/?sort_by=DROP+TABLE")
-        assert resp.status_code == 400
+    @pytest.mark.parametrize("address", ["/?sort=bogus", "/?opened=bogus", "/hidden?sort=bogus"])
+    def test_an_unknown_choice_is_a_400(self, client, address):
+        assert client.get(address).status_code == 400
+
+    @pytest.mark.parametrize("address", ["/", "/hidden"])
+    def test_an_old_address_opens_the_library(self, client, address):
+        old = client.get(f"{address}?sort_by=title&sort_dir=asc&watch_status=unwatched")
+        assert old.status_code == 200
+        order = lambda page: re.findall(r'data-video-id="(\w+)"', page.text.split('id="video-container"')[-1])
+        assert order(old) == order(client.get(address))
 
     def test_group_by_channel_view(self, client):
         resp = client.get("/?group=channel")
         assert resp.status_code == 200
         assert b"GuitarChannel" in resp.data
-
-    def test_rediscover_filter_state_inactive_with_no_filter(self, client):
-        body = client.get("/").get_data(as_text=True)
-        assert 'id="rediscover-filter-state"' in body
-        assert 'data-active="0"' in body
-
-    def test_rediscover_filter_state_active_with_filter(self, client):
-        body = client.get("/?channel=GuitarChannel").get_data(as_text=True)
-        assert 'data-active="1"' in body
-
-    def test_rediscover_filter_state_active_with_sort_only(self, client):
-        # sort_by counts toward active_filter_count just like the "Filters N" badge does
-        body = client.get("/?sort_by=title").get_data(as_text=True)
-        assert 'data-active="1"' in body
-
-    def test_rediscover_filter_state_marker_present_in_htmx_partial(self, client):
-        body = client.get("/?channel=GuitarChannel", headers={"HX-Request": "true"}).get_data(as_text=True)
-        assert 'id="rediscover-filter-state"' in body
-        assert 'hx-swap-oob="true"' in body
-        assert 'data-active="1"' in body
-
-    def test_rediscover_filter_state_active_with_search_only(self, client):
-        body = client.get("/?search=guitar").get_data(as_text=True)
-        assert 'data-active="1"' in body
-
-    def test_search_only_does_not_affect_filter_badge(self, client):
-        # search narrows the shelf's visibility, but it's not part of the
-        # collapsible secondary-filters panel, so it must not bump the
-        # "Filters N" badge or force that panel open.
-        body = client.get("/?search=guitar").get_data(as_text=True)
-        assert "filter-badge" not in body
-
-    def test_watch_status_unwatched_first_orders_unwatched_videos_before_watched(self, client):
-        # aaaaaaaaaa1 (Guitar Lesson 1) is unwatched but has the oldest date_added,
-        # so default sort (date_added desc) puts it LAST, after the watched
-        # aaaaaaaaaa3 (Advanced Chords, newer date_added). unwatched_first must
-        # override that and put it first.
-        body = client.get("/?watch_status=unwatched_first", headers={"HX-Request": "true"}).get_data(as_text=True)
-        assert body.index("Guitar Lesson 1") < body.index("Advanced Chords")
-
-    def test_watch_status_unwatched_first_counts_toward_active_filter_count(self, client):
-        body = client.get("/?watch_status=unwatched_first").get_data(as_text=True)
-        assert 'data-active="1"' in body
-
-    def test_watch_status_unwatched_only_filters_out_watched_videos(self, client):
-        body = client.get("/?watch_status=unwatched", headers={"HX-Request": "true"}).get_data(as_text=True)
-        assert "Guitar Lesson 1" in body       # aaaaaaaaaa1, unwatched
-        assert "Thai Food Recipe" not in body  # aaaaaaaaaa2, watched (personal_view_count 3)
-
-    def test_watch_status_default_shows_all_videos(self, client):
-        body = client.get("/", headers={"HX-Request": "true"}).get_data(as_text=True)
-        assert "Guitar Lesson 1" in body
-        assert "Thai Food Recipe" in body
-
-    def test_watch_status_unrecognized_value_behaves_like_default(self, client):
-        # No 400 — falls back to "All videos", same as an unrecognized `group` value.
-        resp = client.get("/?watch_status=bogus", headers={"HX-Request": "true"})
-        assert resp.status_code == 200
-        body = resp.get_data(as_text=True)
-        assert "Guitar Lesson 1" in body
-        assert "Thai Food Recipe" in body
-
-    def test_watch_status_select_reflects_current_choice(self, client):
-        body = client.get("/?watch_status=unwatched_first").get_data(as_text=True)
-        assert 'name="watch_status"' in body
-        option_line = next(l for l in body.splitlines() if 'value="unwatched_first"' in l)
-        assert "selected" in option_line
 
 
 class TestIndexFilterQuickWins:
@@ -140,7 +78,7 @@ class TestIndexFilterQuickWins:
 
     def test_unwatched_filter(self, client):
         self._seed(client)
-        body = client.get("/?watch_status=unwatched", headers={"HX-Request": "true"}).get_data(as_text=True)
+        body = client.get("/?opened=no", headers={"HX-Request": "true"}).get_data(as_text=True)
         assert "QW Short Vid" in body      # personal_view_count 0
         assert "QW Long Vid" not in body   # personal_view_count 5
 
@@ -162,22 +100,138 @@ class TestIndexFilterQuickWins:
     def test_invalid_added_within_returns_400(self, client):
         assert client.get("/?added_within=5").status_code == 400
 
-    def test_controls_render_current_state(self, client):
-        body = client.get("/?duration=short&watch_status=unwatched").get_data(as_text=True)
-        assert 'name="duration"' in body and 'name="watch_status"' in body
+FRAGMENT = {"HX-Request": "true"}
 
 
-def test_loading_more_of_the_library_continues_the_list(client, monkeypatch):
-    monkeypatch.setattr("webapp.routes.PAGE_SIZE", 3)
-    query = "/?sort_by=title&sort_dir=asc"
-    first = client.get(query).text
-    more = client.get(f"{query}&page=2&append=1", headers={"HX-Request": "true"}).text
-    titles = ("Advanced Chords", "Guitar Lesson 1", "Pad Thai Tutorial", "Thai Food Recipe")
-    grid = first[first.index('id="video-grid"'):]
-    assert [title in grid for title in titles] == [True, True, True, False]
-    assert [title in more for title in titles] == [False, False, False, True]
-    assert "load-more-btn" in first and "load-more-btn" not in more
-    assert "<html" not in more
+def _state(page):
+    return json.loads(re.search(r'id="filter-state"[^>]*>(.*?)</script>', page.text, re.S)[1])
+
+
+def _count(page):
+    return re.search(r'id="video-count"[^>]*>(.*?)</', page.text, re.S)[1].strip()
+
+
+def _run(client, sql):
+    with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+        conn.executescript(sql)
+
+
+class TestTheFilterPanel:
+    def test_every_control_has_a_name(self, client):
+        page = client.get("/").text
+        form = page[page.index('id="filter-form"'):page.index("</form>")]
+        controls = [c for c in re.findall(r"<(?:input|select)[^>]*>", form) if 'type="hidden"' not in c]
+        names = {re.search(r'name="(\w+)"', c)[1] for c in controls}
+        assert names == {"search", "tag", "channel", "duration", "opened", "added_within", "fetch_status", "sort", "group"}
+        for label in re.findall(r"<label.*?</label>", form, re.S):
+            controls = [c for c in controls if c not in label]
+        assert [c for c in controls if "aria-label=" not in c] == []
+
+    @pytest.mark.parametrize("address, count, active", [
+        ("/", "4 videos", 0),
+        ("/?search=thai", "2 of 4 videos", 0),
+        ("/?opened=no&channel=ThaiCooking&sort=title&group=tag", "1 of 4 videos", 2),
+        ("/?favorites=1", "1 video", 0),
+        ("/?favorites=1&opened=yes", "0 of 1 video", 1),
+        ("/?fetch_status=dead", "1 video", 1),
+    ])
+    @pytest.mark.parametrize("headers", [{}, FRAGMENT], ids=["page", "fragment"])
+    def test_how_many(self, client, address, count, active, headers):
+        _run(client, "UPDATE videos SET is_favorite = 1 WHERE video_id = 'aaaaaaaaaa1'")
+        page = client.get(address, headers=headers)
+        assert _count(page) == count
+        assert _state(page)["active"] == active
+
+    def test_the_state_for_the_page_script(self, client):
+        state = _state(client.get("/?opened=no&search=guitar&sort=title"))
+        assert state["counts"]["opened"] == {"no": 1, "yes": 1}
+        assert state["values"] == {"search": "guitar", "tag": "", "channel": "", "duration": "", "opened": "no",
+                                   "added_within": "", "fetch_status": "", "sort": "title", "group": ""}
+
+    def test_a_label_for_each_filter(self, client):
+        page = client.get("/?tag=guitar&opened=no&favorites=1").text
+        assert re.findall(r'data-remove="(\w+)"', page) == ["tag", "opened"]
+        assert "Tag: guitar" in page
+
+    def test_clear_all_keeps_the_rest(self, client):
+        page = client.get("/?favorites=1&sort=title&group=tag&search=x&tag=guitar").text
+        assert 'href="/?favorites=1&amp;sort=title&amp;group=tag" data-clear' in page
+        assert "data-clear" not in client.get("/?favorites=1&sort=title&group=tag").text
+        assert "data-clear" in client.get("/?search=guitar").text
+
+    @pytest.mark.parametrize("address, message", [
+        ("/?search=nothing", "No videos match"), ("/?opened=yes&favorites=1", "No videos match"),
+        ("/?favorites=1", "Add to favorites"),
+    ])
+    def test_nothing_to_show(self, client, address, message):
+        assert message in client.get(address, headers=FRAGMENT).text
+
+    def test_favorites_is_its_own_page(self, client):
+        page = client.get("/?favorites=1").text
+        assert "<title>Favorites" in page and "rediscover-shelf" not in page
+        assert '<input type="hidden" name="favorites" value="1">' in page
+        assert 'name="favorites"' not in client.get("/").text
+
+    def test_only_the_filter_line(self, client):
+        page = client.get("/?opened=no&part=filters", headers=FRAGMENT)
+        assert _count(page) == "2 of 4 videos" and "video-card" not in page.text
+
+
+class TestLoadMore:
+    def _library(self, client, count):
+        _run(client, "DELETE FROM videos")
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            conn.executemany("INSERT INTO videos (video_id, url, title, fetch_status) VALUES (?, 'u', 'V', 'ok')",
+                             [(f"v{n:010}",) for n in range(count)])
+            conn.commit()
+
+    def _more(self, client, page, shown):
+        address = html.unescape(re.search(r'load-more-btn"\s+hx-get="([^"]+)"', page.text)[1])
+        return client.get(address, headers={**FRAGMENT, "Shown-Videos": ",".join(shown)})
+
+    def _ids(self, page):
+        return re.findall(r'data-video-id="(\w+)"', page.text[page.text.find('id="video-grid"') + 1:])
+
+    def test_load_more_after_archiving(self, client):
+        self._library(client, 101)
+        first = client.get("/?sort=oldest")
+        shown = self._ids(first)
+        assert len(shown) == 100
+        gone = shown.pop(3)
+        client.post(f"/videos/{gone}/change", json={"change": "archive"})
+        more = self._more(client, first, shown)
+        assert self._ids(more) == ["v0000000000"]
+        assert "load-more-btn" not in more.text and "<html" not in more.text
+
+    def test_load_more_after_opening_one(self, client):
+        """An opened video no longer fits "Not opened" but stays on the page. Counting the cards would skip one."""
+        self._library(client, 101)
+        first = client.get("/?opened=no")
+        shown = self._ids(first)
+        client.get(f"/visit/{shown[0]}")
+        assert self._ids(self._more(client, first, shown)) == ["v0000000000"]
+
+    def test_the_button_stays_while_there_are_more(self, client, monkeypatch):
+        monkeypatch.setattr("webapp.routes.PAGE_SIZE", 2)
+        self._library(client, 5)
+        first = client.get("/")
+        second = self._more(client, first, self._ids(first))
+        assert "load-more-btn" in second.text
+        third = self._more(client, first, self._ids(first) + self._ids(second))
+        assert self._ids(third) == ["v0000000000"] and "load-more-btn" not in third.text
+
+    def test_the_button_is_replaced_only_after_load_more(self, client, monkeypatch):
+        """htmx takes marked elements out of an answer, so a new list would arrive without its button."""
+        monkeypatch.setattr("webapp.routes.PAGE_SIZE", 2)
+        new_list = client.get("/", headers=FRAGMENT)
+        assert "hx-swap-oob" not in new_list.text[new_list.text.index('id="video-container"'):]
+        assert 'id="load-more" hx-swap-oob="true"' in self._more(client, new_list, []).text
+
+    def test_groups_have_pages(self, client, monkeypatch):
+        monkeypatch.setattr("webapp.routes.PAGE_SIZE", 3)
+        first = client.get("/?group=channel&opened=no").text
+        assert "load-more-btn" not in first and "page-btn" not in first
+        assert 'href="/?group=channel&amp;page=2"' in client.get("/?group=channel").text
 
 
 class TestVisitRoute:
@@ -345,7 +399,7 @@ class TestVideoCard:
 
     def test_the_line_below_follows_the_sort(self, client):
         assert " views" not in self._card(client) and "Not opened yet" in self._card(client)
-        assert " views" in self._card(client, "/?sort_by=yt_view_count")
+        assert " views" in self._card(client, "/?sort=views")
 
     @pytest.mark.parametrize("address, place", [("/", "list"), ("/?favorites=1", "favorites")])
     def test_says_where_it_is(self, client, address, place):

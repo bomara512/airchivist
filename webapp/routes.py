@@ -1,3 +1,5 @@
+from collections.abc import Collection
+from typing import Any
 
 from flask import Blueprint, abort, g, jsonify, redirect, render_template, request, url_for
 
@@ -7,7 +9,7 @@ from webapp.api import ApiStatus, channel_api_route, cors_json, form_or_extensio
 from webapp.callers import Caller, open_to, started_by_another_site
 from webapp.filters import shelf_expires_label
 from webapp.pagination import pagination_context, requested_page
-from webapp.video_filters import VideoListFilters, group_videos
+from webapp.video_filters import CHOICES, SORTS, GroupBy, VideoListFilters, group_videos
 
 bp = Blueprint("main", __name__)
 
@@ -16,51 +18,69 @@ PAGE_SIZE = 100
 
 @bp.route("/")
 def index():
-    filters = VideoListFilters.from_args(request.args)
-    append = request.args.get("append") == "1"
-    page = requested_page(request.args)
-
     try:
-        total = _db.count_videos(g.db, **filters.db_kwargs())
-        videos = _db.get_all_videos(
-            g.db,
-            sort_by=filters.sort_by, sort_dir=filters.sort_dir,
-            group=filters.group, unwatched_first=filters.unwatched_first,
-            page=page, page_size=PAGE_SIZE,
-            **filters.db_kwargs(),
-        )
+        filters = VideoListFilters.from_args(request.args)
     except ValueError:
         abort(400)
+    is_fragment = bool(request.headers.get("HX-Request"))
+    # `kept` stays when everything else is cleared; `clear_url` is None when nothing is on.
+    kept = dict(favorites=int(filters.favorites_only) or None,
+                sort=filters.sort if filters.sort != "newest" else None, group=filters.group)
+    on = filters.active()
 
-    template_vars = dict(
-        videos=videos,
-        channels=_db.get_video_channel_names(g.db),
-        canonical_tags=_db.get_canonical_tags_for_filter_grouped(g.db),
-        groups=group_videos(videos, filters.group),
-        sort_by=filters.sort_by,
-        sort_dir=filters.sort_dir,
-        current_channel=filters.channel,
-        current_tag=filters.tag,
-        current_search=filters.search,
-        group=filters.group,
-        favorites_only=filters.favorites_only,
-        watch_status=filters.watch_status,
-        current_duration=filters.duration,
-        current_added_within=filters.added_within,
-        current_fetch_status=filters.fetch_status,
-        active_filter_count=filters.active_count,
-        **pagination_context("main.index", requested_page=page, total=total, page_size=PAGE_SIZE),
+    template_vars: dict[str, Any] = dict(
+        filters=filters,
+        is_fragment=is_fragment,
+        clear_url=url_for("main.index", **kept) if on or filters.search else None,
     )
+    if is_fragment and request.args.get("append") == "1":
+        shown = request.headers.get("Shown-Videos", "").split(",")
+        return render_template("_load_more.html", appending=True, **template_vars, **_more_videos(filters, shown))
 
-    if request.headers.get("HX-Request"):
-        if append:
-            return render_template("_load_more.html", **template_vars)
+    total = _db.count_videos(g.db, filters)
+    template_vars |= dict(
+        total=total,
+        out_of=_db.count_videos(g.db, VideoListFilters(
+            favorites_only=filters.favorites_only, fetch_status=filters.fetch_status)),
+        filter_state=dict(
+            counts=_db.count_choices(g.db, filters),
+            active=len(on),
+            values={name: getattr(filters, name) or "" for name in ("search", "tag", "channel", *CHOICES, "sort", "group")},
+        ),
+    )
+    if is_fragment and request.args.get("part") == "filters":
+        return render_template("_filter_line.html", **template_vars)
+
+    if filters.group in tuple(GroupBy):
+        page = requested_page(request.args)
+        videos = _db.get_all_videos(g.db, filters, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE)
+        template_vars |= dict(
+            groups=group_videos(videos, filters.group),
+            **pagination_context("main.index", requested_page=page, total=total, page_size=PAGE_SIZE))
+    else:
+        template_vars |= _more_videos(filters)
+    if is_fragment:
         return render_template("_video_container.html", **template_vars)
 
-    shelf = _db.get_current_rediscover_shelf(g.db)
-    template_vars["shelf"] = shelf
-    template_vars["expires_label"] = shelf_expires_label(shelf.get("expires_at"))
-    return render_template("index.html", **template_vars)
+    if not filters.favorites_only:
+        shelf = _db.get_current_rediscover_shelf(g.db)
+        template_vars |= dict(shelf=shelf, expires_label=shelf_expires_label(shelf.get("expires_at")))
+    return render_template(
+        "index.html",
+        channel_choices=_db.get_video_channel_names(g.db),
+        tag_choices=_db.get_canonical_tags_for_filter_grouped(g.db),
+        choices=CHOICES,
+        sorts=SORTS,
+        **template_vars,
+    )
+
+
+def _more_videos(filters: VideoListFilters, shown: Collection[str] = ()) -> dict[str, Any]:
+    """The next videos that aren't already on the page, and where to ask for those after them."""
+    videos = _db.get_all_videos(g.db, filters, limit=PAGE_SIZE + 1, without=shown)
+    kept: dict[str, Any] = {k: v for k, v in request.args.items() if k not in ("append", "page", "part")}
+    return dict(videos=videos[:PAGE_SIZE],
+                more_url=url_for("main.index", **kept, append=1) if len(videos) > PAGE_SIZE else None)
 
 
 _CHANNEL_SORT_PRESETS = {
@@ -395,21 +415,19 @@ def video_delete(video_id):
 
 @bp.route("/hidden")
 def hidden():
-    sort_by = request.args.get("sort_by", "date_added")
-    sort_dir = request.args.get("sort_dir", "desc")
+    sort = request.args.get("sort") or "newest"
     page = requested_page(request.args)
-    total = _db.count_hidden_videos(g.db)
     try:
-        videos = _db.get_hidden_videos(g.db, sort_by=sort_by, sort_dir=sort_dir, page=page, page_size=PAGE_SIZE)
+        videos = _db.get_hidden_videos(g.db, sort, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE)
     except ValueError:
         abort(400)
 
     return render_template(
         "hidden.html",
         videos=videos,
-        sort_by=sort_by,
-        sort_dir=sort_dir,
-        **pagination_context("main.hidden", requested_page=page, total=total, page_size=PAGE_SIZE),
+        sort=sort,
+        sorts=SORTS,
+        **pagination_context("main.hidden", requested_page=page, total=_db.count_hidden_videos(g.db), page_size=PAGE_SIZE),
     )
 
 

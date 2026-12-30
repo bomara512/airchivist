@@ -22,6 +22,7 @@ from webapp.db.channels import (
     update_channel_from_video,
     upsert_channel,
 )
+from webapp.db.connection import prepare_connection
 from webapp.db.groups import (
     add_canonical_to_group,
     create_tag_group,
@@ -62,9 +63,8 @@ from webapp.db.video_changes import (
     unhide_video,
 )
 from webapp.db.videos import (
-    ALLOWED_SORT_COLUMNS,
-    ALLOWED_SORT_DIRS,
     add_video,
+    count_choices,
     count_hidden_videos,
     count_videos,
     delete_video,
@@ -105,7 +105,7 @@ __all__ = [
     "get_channels_page", "count_channels", "set_channel_favorite", "archive_channel",
     "restore_channel", "delete_channel", "record_channel_opened", "get_explore", "refresh_explore", "skip_explore",
     # videos
-    "ALLOWED_SORT_COLUMNS", "ALLOWED_SORT_DIRS", "add_to_watch_later", "add_video",
+    "prepare_connection", "count_choices", "add_to_watch_later", "add_video",
     "count_hidden_videos", "count_videos", "delete_video", "generate_rediscover_shelf",
     "get_video_channel_names", "get_all_videos", "get_current_rediscover_shelf", "get_hidden_videos",
     "get_counts", "get_video_by_id", "get_videos_status_batch", "set_favorite",

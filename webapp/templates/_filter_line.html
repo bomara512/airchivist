@@ -1,0 +1,10 @@
+{# Beside the sort on the page, and replaced piece by piece after every change. The count keeps its
+   element, or screen readers wouldn't read out the new one. #}
+<p id="video-count" class="video-count" role="status" hx-swap-oob="innerHTML">{{ "{:,}".format(total) }}{% if total != out_of %} of {{ "{:,}".format(out_of) }}{% endif %} video{{ "" if out_of == 1 else "s" }}</p>
+<div id="filter-labels" class="filter-labels" hx-swap-oob="innerHTML">
+  {% for filter in filters.active() %}
+  <button type="button" class="filter-label" data-remove="{{ filter.key }}" aria-label="Remove filter {{ filter.label }}"><span>{{ filter.label }}</span> ✕</button>
+  {% endfor %}
+  {% if clear_url %}<a href="{{ clear_url }}" data-clear>Clear all</a>{% endif %}
+</div>
+<script type="application/json" id="filter-state" hx-swap-oob="true">{{ filter_state | tojson }}</script>

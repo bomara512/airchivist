@@ -1,0 +1,13 @@
+{# Only after "Load more". In a whole new list, htmx would move it into the list being replaced. #}
+<div id="load-more"{% if appending %} hx-swap-oob="true"{% endif %}>
+  {% if more_url %}
+  {# It says which videos are here, not how many: opening or archiving one can take it out of the list. #}
+  <button type="button" class="load-more-btn"
+          hx-get="{{ more_url }}"
+          hx-headers='js:{"Shown-Videos": [...document.querySelectorAll("#video-grid .video-card")].map(card => card.dataset.videoId).join()}'
+          hx-target="#video-grid"
+          hx-swap="beforeend">
+    Load more
+  </button>
+  {% endif %}
+</div>

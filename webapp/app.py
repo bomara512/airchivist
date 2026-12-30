@@ -1,15 +1,10 @@
-import re
 import sqlite3
 
 from flask import Flask, g, request
 
 from webapp import filters as _filters
 from webapp.callers import host_name, is_our_address, refuse_framing, refuse_other_websites
-from webapp.db import get_counts, get_tag_names, get_watch_later_video_ids, init_webapp_tables
-
-
-def _regexp(pattern, string):
-    return bool(re.search(pattern, string or "", re.IGNORECASE))
+from webapp.db import get_counts, get_tag_names, get_watch_later_video_ids, init_webapp_tables, prepare_connection
 
 
 def create_app(db_path: str, host: str = "localhost") -> Flask:
@@ -32,9 +27,7 @@ def create_app(db_path: str, host: str = "localhost") -> Flask:
     @app.before_request
     def open_db():
         g.db = sqlite3.connect(app.config["DATABASE"])
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
-        g.db.create_function("regexp", 2, _regexp)
+        prepare_connection(g.db)
 
     @app.context_processor
     def inject_address():

@@ -1,98 +1,121 @@
-from webapp.db.videos import _FETCH_STATUS_CLAUSES
-from webapp.video_filters import FetchStatusFilter, VideoListFilters, group_videos
+"""The library's filters: reading them, putting them in words, and what each choice would leave."""
+
+import pytest
+
+from webapp.db import count_choices, count_videos, create_canonical_tag, get_all_videos
+from webapp.video_filters import CHOICES, SORTS, VideoListFilters, group_videos
 
 
 class TestFromArgs:
-    def test_defaults_when_no_args(self):
-        f = VideoListFilters.from_args({})
-        assert f.sort_by == "date_added"
-        assert f.sort_dir == "desc"
-        assert f.channel is None
-        assert f.watch_status == ""
-        assert f.active_count == 0
+    def test_nothing_chosen(self):
+        assert VideoListFilters.from_args({}) == VideoListFilters()
 
-    def test_empty_string_params_are_normalized_to_none(self):
-        f = VideoListFilters.from_args({"channel": "", "tag": "", "duration": ""})
-        assert f.channel is None
-        assert f.tag is None
-        assert f.duration is None
-        assert f.active_count == 0
+    def test_empty_values_are_nothing_chosen(self):
+        names = ("sort", "group", "channel", "tag", "search", "favorites", *CHOICES)
+        assert VideoListFilters.from_args(dict.fromkeys(names, "")) == VideoListFilters()
 
-    def test_watch_status_drives_the_two_derived_flags(self):
-        assert VideoListFilters.from_args({"watch_status": "unwatched"}).unwatched_only is True
-        assert VideoListFilters.from_args({"watch_status": "unwatched"}).unwatched_first is False
-        assert VideoListFilters.from_args({"watch_status": "unwatched_first"}).unwatched_first is True
-        assert VideoListFilters.from_args({"watch_status": "unwatched_first"}).unwatched_only is False
+    def test_available_is_the_default(self):
+        assert VideoListFilters.from_args({"fetch_status": "ok"}) == VideoListFilters()
 
-    def test_unrecognized_watch_status_sets_neither_flag(self):
-        f = VideoListFilters.from_args({"watch_status": "bogus"})
-        assert f.unwatched_only is False
-        assert f.unwatched_first is False
-        assert f.active_count == 1  # still counts as "a filter is active"
+    @pytest.mark.parametrize("name", ["sort", *CHOICES])
+    def test_a_choice_there_isnt(self, name):
+        with pytest.raises(ValueError, match=name):
+            VideoListFilters.from_args({name: "bogus"})
 
 
-class TestAddedWithin:
-    """Review Focus #2: junk is swallowed here; out-of-allowlist is the DB layer's 400."""
-
-    def test_non_numeric_becomes_none(self):
-        assert VideoListFilters.from_args({"added_within": "notanumber"}).added_within is None
-
-    def test_numeric_is_kept_verbatim_even_if_not_in_the_db_allowlist(self):
-        # 5 is not in _ADDED_WITHIN_DAYS; get_all_videos raises ValueError on it,
-        # which the index route turns into a 400. Parsing must not swallow it.
-        assert VideoListFilters.from_args({"added_within": "5"}).added_within == 5
+def test_active_filters_in_words():
+    filters = VideoListFilters.from_args({
+        "fetch_status": "deleted", "added_within": "30", "opened": "no", "duration": "short",
+        "channel": "Example Channel", "tag": "guitar", "search": "x", "sort": "title", "group": "tag", "favorites": "1"})
+    assert [tuple(f) for f in filters.active()] == [
+        ("tag", "Tag: guitar"), ("channel", "Channel: Example Channel"), ("duration", "Under 5 minutes"),
+        ("opened", "Not opened"), ("added_within", "Saved in the last 30 days"), ("fetch_status", "Deleted")]
 
 
-class TestActiveCount:
-    def test_counts_each_active_filter_once(self):
-        f = VideoListFilters.from_args({
-            "channel": "SomeChannel",
-            "tag": "some-tag",
-            "sort_by": "title",
-            "sort_dir": "asc",
-            "group": "channel",
-            "favorites": "1",
-            "watch_status": "unwatched",
-            "duration": "short",
-            "added_within": "7",
-        })
-        assert f.active_count == 9
-
-    def test_search_does_not_count(self):
-        assert VideoListFilters.from_args({"search": "anything"}).active_count == 0
-
-
-class TestDbKwargs:
-    def test_maps_watch_status_onto_unwatched_only(self):
-        kwargs = VideoListFilters.from_args({"watch_status": "unwatched"}).db_kwargs()
-        assert kwargs["unwatched_only"] is True
-        assert "unwatched_first" not in kwargs   # get_all_videos takes that separately
-        assert set(kwargs) == {
-            "channel", "tag", "search", "favorites_only",
-            "unwatched_only", "duration", "added_within", "fetch_status",
-        }
+@pytest.fixture
+def library(db_conn):
+    """Videos that differ in everything that can be filtered, on top of the usual five."""
+    create_canonical_tag(db_conn, "guitar")
+    create_canonical_tag(db_conn, "thai food")
+    db_conn.executescript("""
+        UPDATE videos SET is_favorite = 1, duration_seconds = 200 WHERE video_id IN ('aaaaaaaaaa1', 'aaaaaaaaaa2');
+        UPDATE videos SET channel_id = 'UCthai' WHERE channel_name = 'ThaiCooking';
+        INSERT INTO videos (video_id, url, title, channel_name, channel_id, personal_view_count, duration_seconds,
+                            date_added, fetch_status, is_favorite, is_hidden) VALUES
+          ('v1', 'u', 'Guitar solo', 'Renamed Cooking', 'UCthai', 0, 299, date('now', '-2 days'), 'ok', 1, 0),
+          ('v2', 'u', 'Guitar jam', 'Quiet', '', 2, 300, date('now', '-20 days'), 'ok', 0, 0),
+          ('v3', 'u', 'Long talk', NULL, NULL, 0, 1200, date('now', '-80 days'), 'ok', 1, 0),
+          ('v4', 'u', 'Guitar gone', 'Quiet', '', 0, NULL, date('now', '-300 days'), 'deleted', 1, 0),
+          ('v5', 'u', 'Guitar secret', 'Quiet', '', 1, 100, NULL, 'private', 0, 0),
+          ('v6', 'u', 'Guitar unknown', 'Quiet', '', 0, 100, date('now'), NULL, 0, 0),
+          ('v7', 'u', 'Guitar archived', 'Quiet', '', 0, 100, date('now'), 'ok', 1, 1);
+        INSERT INTO video_tags (video_id_fk, tag_id_fk) SELECT id, 1 FROM videos WHERE video_id IN ('v1', 'v4', 'v7');
+        INSERT INTO video_tags (video_id_fk, tag_id_fk) SELECT id, 2 FROM videos WHERE video_id IN ('v1', 'v2');
+    """)
+    return db_conn
 
 
-class TestFetchStatusFilterField:
-    def test_absent_by_default(self):
-        assert VideoListFilters.from_args({}).fetch_status is None
+@pytest.mark.parametrize("others", [
+    {}, {"search": "guitar"}, {"tag": "guitar"}, {"favorites_only": True}, {"channel": "ThaiCooking"},
+    {"channel": "nobody"}, {"fetch_status": "dead"}, {"duration": "short", "opened": "no"},
+    {"search": "guitar", "tag": "guitar", "favorites_only": True, "added_within": "365"},
+], ids=str)
+def test_choice_counts_match_choosing_it(library, others):
+    filters = VideoListFilters(**others)
+    counts = count_choices(library, filters)
+    choices = {name: list(options) for name, options in CHOICES.items()}
+    choices |= {"tag": ["guitar", "thai food"],
+                "channel": ["GuitarChannel", "ThaiCooking", "Renamed Cooking", "Quiet", "OtherChannel"]}
+    assert set(counts) == set(choices)
+    for name, options in choices.items():
+        chosen = {o: count_videos(library, VideoListFilters(**{**others, name: o})) for o in options}
+        assert counts[name] == {o: n for o, n in chosen.items() if n}, name
 
-    def test_empty_string_normalizes_to_none(self):
-        assert VideoListFilters.from_args({"fetch_status": ""}).fetch_status is None
 
-    def test_parsed_from_the_query_string(self):
-        assert VideoListFilters.from_args({"fetch_status": "dead"}).fetch_status == "dead"
+def _ids(conn, sort, **more):
+    return [v["video_id"] for v in get_all_videos(conn, VideoListFilters(sort=sort), **more)]
 
-    def test_counts_toward_the_active_filter_badge(self):
-        assert VideoListFilters.from_args({"fetch_status": "dead"}).active_count == 1
 
-    def test_reaches_the_db_layer(self):
-        kwargs = VideoListFilters.from_args({"fetch_status": "dead"}).db_kwargs()
-        assert kwargs["fetch_status"] == "dead"
-        assert set(kwargs) == {
-            "channel", "tag", "search", "favorites_only",
-            "unwatched_only", "duration", "added_within", "fetch_status",
-        }
+@pytest.mark.parametrize("sort", SORTS)
+def test_every_sort_has_a_fixed_order(db_conn, sort):
+    db_conn.execute("DELETE FROM videos")
+    db_conn.executemany("INSERT INTO videos (video_id, url, title, fetch_status) VALUES (?, 'u', 'Same', 'ok')",
+                        [(f"v{n}",) for n in range(10)])
+    halves = _ids(db_conn, sort, limit=5) + _ids(db_conn, sort, limit=5, offset=5)
+    assert halves == [f"v{n}" for n in reversed(range(10))]
+
+
+@pytest.mark.parametrize("sort, order", [
+    ("newest", "cba"), ("oldest", "abc"), ("published", "bca"), ("published-oldest", "acb"),
+    ("title", "acb"), ("title-z", "bca"), ("views", "bac"), ("opened", "cba"), ("last-opened", "bca"),
+    ("longest-unopened", "acb"), ("not-opened", "acb"),
+])
+def test_sorts(db_conn, sort, order):
+    db_conn.execute("DELETE FROM videos")
+    db_conn.executescript("""
+        INSERT INTO videos (video_id, url, fetch_status, title, date_added, date_published, yt_view_count,
+                            personal_view_count, date_last_viewed) VALUES
+          ('a', 'u', 'ok', 'apple', '2024-01-01', '2020-01-01', 20, 0, '2024-01-01'),
+          ('b', 'u', 'ok', 'Éclair', '2024-01-02', '2022-01-01', 30, 1, '2024-03-01'),
+          ('c', 'u', 'ok', 'Banana', '2024-01-03', '2021-01-01', 10, 2, '2024-02-01'),
+          ('d', 'u', 'ok', NULL, NULL, NULL, NULL, 0, NULL);
+    """)
+    assert "".join(i for i in _ids(db_conn, sort) if i != "d") == order
+
+
+@pytest.mark.parametrize("sort", ["newest", "oldest", "published", "published-oldest", "title", "title-z", "views",
+                                  "last-opened", "longest-unopened"])
+def test_missing_values_sort_last(db_conn, sort):
+    db_conn.execute("INSERT INTO videos (video_id, url, fetch_status, personal_view_count) VALUES ('none', 'u', 'ok', 0)")
+    db_conn.execute("UPDATE videos SET date_published = '2020-01-01', date_last_viewed = '2024-01-01' WHERE video_id != 'none'")
+    assert _ids(db_conn, sort)[-1] == "none"
+
+
+def test_groups_ignore_capitals(db_conn):
+    db_conn.execute("UPDATE videos SET channel_name = 'éclairs' WHERE video_id = 'aaaaaaaaaa1'")
+    db_conn.execute("UPDATE videos SET channel_name = 'ÉCLAIRS' WHERE video_id = 'aaaaaaaaaa2'")
+    names = [v["channel_name"] for v in get_all_videos(db_conn, VideoListFilters(group="channel"))]
+    assert names == ["GuitarChannel", "ThaiCooking", "ÉCLAIRS", "éclairs"]
 
 
 class TestGroupVideos:
@@ -123,12 +146,3 @@ class TestGroupVideos:
         groups = {g["tag"]["name"]: g["videos"] for g in group_videos(self.VIDEOS, "tag")}
         assert groups["x"] == [self.VIDEOS[0], self.VIDEOS[2]]
         assert groups["y"] == [self.VIDEOS[0]]
-
-
-class TestFetchStatusFilterEnum:
-    def test_every_member_has_a_sql_clause_and_vice_versa(self):
-        """The enum's whole job. Four "keep in sync with" comments (here, in
-        webapp/db/videos.py, in index.html's <select>, and in the badge
-        conditional) collapse into this one assertion — without it the enum is
-        dead code that documents an invariant nothing enforces."""
-        assert set(_FETCH_STATUS_CLAUSES) == {s.value for s in FetchStatusFilter}

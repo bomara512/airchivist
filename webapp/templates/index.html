@@ -1,135 +1,89 @@
 {% extends "base.html" %}
 {% block title %}{{ self.heading() }} — Airchivist{% endblock %}
-{% block heading %}{{ "Favorites" if request.args.get("favorites") == "1" else "Library" }}{% endblock %}
+{% block heading %}{{ "Favorites" if filters.favorites_only else "Library" }}{% endblock %}
 
 {% block content %}
 
-<div class="toolbar">
-  <form id="filter-form"
-        hx-get="/"
-        hx-target="#video-container"
-        hx-push-url="true"
-        hx-trigger="change from:select, change from:input[type=checkbox], keyup changed delay:300ms from:input[name=search]">
+{% macro choice_select(name, label, everything, choices) %}
+<label class="filter"><span>{{ label }}</span>
+  <select name="{{ name }}">
+    <option value="">{{ everything }}</option>
+    {% for value, choice in choices.items() %}
+    <option value="{{ value }}" data-label="{{ choice.label }}"{% if filters[name] == value %} selected{% endif %}>{{ choice.label }}</option>
+    {% endfor %}
+  </select>
+</label>
+{% endmacro %}
+{% macro choice_buttons(name, label, choices) %}
+<fieldset class="filter filter--wide">
+  <legend>{{ label }}</legend>
+  <div class="choice-row">
+    <label><input type="radio" name="{{ name }}" value=""{% if not filters[name] %} checked{% endif %}><span>Any</span></label>
+    {% for value, choice in choices.items() %}
+    <label><input type="radio" name="{{ name }}" value="{{ value }}"{% if filters[name] == value %} checked{% endif %}><span data-label="{{ choice.label }}">{{ choice.label }}</span></label>
+    {% endfor %}
+  </div>
+</fieldset>
+{% endmacro %}
+{% macro tag_option(name) %}<option value="{{ name }}" data-label="{{ name }}"{% if name == filters.tag %} selected{% endif %}>{{ name }}</option>{% endmacro %}
 
-    <div class="toolbar-row">
-      <input name="search" value="{{ current_search or '' }}" placeholder="Search…"
-             autocomplete="off" style="flex:1">
-      <button type="button" id="filter-toggle-btn" class="secondary-btn">
-        Filters{% if active_filter_count %} <span class="filter-badge">{{ active_filter_count }}</span>{% endif %}
-      </button>
-      <a href="/" class="reset-btn">Reset</a>
-    </div>
-
-    <div class="filter-panel" id="filter-panel">
-      <select name="channel">
-        <option value="">All channels</option>
-        {% for ch in channels %}
-        <option value="{{ ch }}" {% if ch == current_channel %}selected{% endif %}>{{ ch }}</option>
-        {% endfor %}
-      </select>
-
-      {% if canonical_tags %}
-      <select name="tag">
-        <option value="">All tags</option>
-        {% for group in canonical_tags %}
-          {% if group.name %}
-          <optgroup label="{{ group.name }}">
-            {% for tag_name in group.tags %}
-            <option value="{{ tag_name }}" {% if tag_name == current_tag %}selected{% endif %}>{{ tag_name }}</option>
-            {% endfor %}
-          </optgroup>
-          {% else %}
-          {% for tag_name in group.tags %}
-          <option value="{{ tag_name }}" {% if tag_name == current_tag %}selected{% endif %}>{{ tag_name }}</option>
+<form id="filter-form" autocomplete="off"
+      hx-get="{{ url_for('main.index') }}"
+      hx-target="#video-container"
+      hx-swap="outerHTML"
+      hx-push-url="true"
+      hx-trigger="submit, change from:select, change from:input[type=radio], input changed delay:300ms from:input[name=search]">
+  {% if filters.favorites_only %}<input type="hidden" name="favorites" value="1">{% endif %}
+  <div class="search-row">
+    <input type="search" name="search" class="search-box" value="{{ filters.search or '' }}" placeholder="Search your videos" aria-label="Search your videos">
+    <button type="button" id="filters-button" class="filters-button" aria-expanded="false" aria-controls="filter-panel">Filters</button>
+    <div id="filter-panel" class="filter-panel" role="group" aria-label="Filters" hidden>
+      <label class="filter"><span>Tag</span>
+        <select name="tag">
+          <option value="">All tags</option>
+          {% for group in tag_choices %}
+          {% if group.name %}<optgroup label="{{ group.name }}">{% endif %}
+            {% for name in group.tags %}{{ tag_option(name) }}{% endfor %}
+          {% if group.name %}</optgroup>{% endif %}
           {% endfor %}
-          {% endif %}
-        {% endfor %}
-      </select>
-      {% endif %}
-
-      <select name="sort_by">
-        <option value="date_added"          {% if sort_by == 'date_added'          %}selected{% endif %}>Date Added</option>
-        <option value="title"               {% if sort_by == 'title'               %}selected{% endif %}>Title</option>
-        <option value="yt_view_count"       {% if sort_by == 'yt_view_count'       %}selected{% endif %}>YouTube Views</option>
-        <option value="personal_view_count" {% if sort_by == 'personal_view_count' %}selected{% endif %}>Times Watched</option>
-        <option value="date_last_viewed"    {% if sort_by == 'date_last_viewed'    %}selected{% endif %}>Last Viewed</option>
-        <option value="date_published"      {% if sort_by == 'date_published'      %}selected{% endif %}>Date Published</option>
-      </select>
-
-      <select name="sort_dir">
-        <option value="desc" {% if sort_dir == 'desc' %}selected{% endif %}>Desc</option>
-        <option value="asc"  {% if sort_dir == 'asc'  %}selected{% endif %}>Asc</option>
-      </select>
-
-      <select name="group">
-        <option value="" {% if not group %}selected{% endif %}>No grouping</option>
-        <option value="channel" {% if group == 'channel' %}selected{% endif %}>By channel</option>
-        <option value="tag" {% if group == 'tag' %}selected{% endif %}>By tag</option>
-      </select>
-
-      {# Keep options in sync with _DURATION_BUCKETS / _ADDED_WITHIN_DAYS in webapp/db/videos.py #}
-      <select name="duration">
-        <option value="" {% if not current_duration %}selected{% endif %}>Any duration</option>
-        <option value="short"  {% if current_duration == 'short'  %}selected{% endif %}>Short (&lt; 5 min)</option>
-        <option value="medium" {% if current_duration == 'medium' %}selected{% endif %}>Medium (5–20 min)</option>
-        <option value="long"   {% if current_duration == 'long'   %}selected{% endif %}>Long (&gt; 20 min)</option>
-      </select>
-
-      <select name="added_within">
-        <option value="" {% if not current_added_within %}selected{% endif %}>Any time</option>
-        <option value="7"   {% if current_added_within == 7   %}selected{% endif %}>Last 7 days</option>
-        <option value="30"  {% if current_added_within == 30  %}selected{% endif %}>Last 30 days</option>
-        <option value="90"  {% if current_added_within == 90  %}selected{% endif %}>Last 90 days</option>
-        <option value="365" {% if current_added_within == 365 %}selected{% endif %}>Last year</option>
-      </select>
-
-      {# Keep options in sync with _FETCH_STATUS_CLAUSES in webapp/db/videos.py #}
-      <select name="fetch_status">
-        <option value="" {% if not current_fetch_status %}selected{% endif %}>Available</option>
-        <option value="dead"    {% if current_fetch_status == 'dead'    %}selected{% endif %}>Unavailable (any)</option>
-        <option value="deleted" {% if current_fetch_status == 'deleted' %}selected{% endif %}>Deleted</option>
-        <option value="private" {% if current_fetch_status == 'private' %}selected{% endif %}>Private</option>
-        <option value="error"   {% if current_fetch_status == 'error'   %}selected{% endif %}>Fetch error</option>
-      </select>
-
-      <select name="watch_status">
-        <option value=""                {% if not watch_status %}selected{% endif %}>Include watched</option>
-        <option value="unwatched"        {% if watch_status == 'unwatched' %}selected{% endif %}>Unwatched only</option>
-        <option value="unwatched_first"  {% if watch_status == 'unwatched_first' %}selected{% endif %}>Unwatched first</option>
-      </select>
-
-      <label class="filter-toggle">
-        <input type="checkbox" name="favorites" value="1" {% if favorites_only %}checked{% endif %}>
-        Favorites
+        </select>
+      </label>
+      <label class="filter"><span>Channel</span>
+        <select name="channel">
+          <option value="">All channels</option>
+          {% for name in channel_choices %}
+          <option value="{{ name }}" data-label="{{ name }}"{% if name == filters.channel %} selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {{ choice_buttons("duration", "Length", choices.duration) }}
+      {{ choice_buttons("opened", "Opened", choices.opened) }}
+      {{ choice_select("added_within", "Saved", "Any time", choices.added_within) }}
+      {{ choice_select("fetch_status", "Availability", "Available", choices.fetch_status) }}
+    </div>
+  </div>
+  <div class="list-row">
+    {% include "_filter_line.html" %}
+    <div class="list-order">
+      <label>Sort
+        <select name="sort">
+          {% for value, sort in sorts.items() %}
+          <option value="{{ value }}"{% if value == filters.sort %} selected{% endif %}>{{ sort.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Group
+        <select name="group">
+          {% for value, label in (("", "None"), ("channel", "Channel"), ("tag", "Tag")) %}
+          <option value="{{ value }}"{% if value == (filters.group or "") %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
       </label>
     </div>
+  </div>
+</form>
 
-  </form>
-</div>
-
-<script>
-(function () {
-  var btn = document.getElementById('filter-toggle-btn');
-  var panel = document.getElementById('filter-panel');
-  var PANEL_KEY = 'filter-panel-open';
-  var hasActive = {{ 'true' if active_filter_count else 'false' }};
-
-  function setOpen(open) {
-    panel.classList.toggle('is-open', open);
-    btn.classList.toggle('secondary-btn--active', open);
-    try { localStorage.setItem(PANEL_KEY, open ? '1' : '0'); } catch (e) {}
-  }
-
-  var shouldOpen = hasActive || localStorage.getItem(PANEL_KEY) === '1';
-  setOpen(shouldOpen);
-
-  btn.addEventListener('click', function () {
-    setOpen(!panel.classList.contains('is-open'));
-  });
-})();
-</script>
-
-
+{% if not filters.favorites_only %}
 <section class="shelf" id="rediscover-shelf">
   <div class="shelf-header">
     <h2>Rediscover</h2>
@@ -162,8 +116,11 @@
 </section>
 
 <h2 class="section-label">Videos</h2>
+{% endif %}
 {% include "_video_container.html" %}
 
+<script src="{{ url_for('static', filename='filters.js') }}"></script>
+{% if not filters.favorites_only %}
 <script src="{{ url_for('static', filename='shelf.js') }}"></script>
 <script>
 (function () {
@@ -174,14 +131,15 @@
 
   document.addEventListener('cards-changed', function () { shelf.redraw(); });
 
-  // Collapsed while a filter or search is active. A click on the label is a temporary peek:
-  // the next filter, sort or search change sets it again. Looked up on every call, because
-  // htmx's out-of-band swap replaces this element.
+  // Collapsed while a filter or search is on. A click on the label is a temporary peek: the next
+  // filter, sort or search change sets it again.
   function syncShelfCollapsed() {
-    shelf.collapse(document.getElementById('rediscover-filter-state').dataset.active === '1');
+    var state = JSON.parse(document.getElementById('filter-state').textContent);
+    shelf.collapse(!!(state.active || state.values.search));
   }
   syncShelfCollapsed();
   document.body.addEventListener('htmx:afterSettle', syncShelfCollapsed);
 })();
 </script>
+{% endif %}
 {% endblock %}

@@ -13,6 +13,8 @@
   </script>
   <title>{% block title %}Airchivist{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  {# Back reloads the page. htmx's saved copy would bring the controls back as they first were. #}
+  <meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
   <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
 </head>
 <body>

@@ -2,6 +2,8 @@ import json
 import random
 import re
 import sqlite3
+from collections import Counter
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -9,36 +11,9 @@ from crawler.models import FetchStatus
 from webapp.db.channels import count_channels
 from webapp.db.tags import link_youtube_tag
 from webapp.timeutil import as_utc
+from webapp.video_filters import CHOICES, SORTS, GroupBy, VideoListFilters
 
-ALLOWED_SORT_COLUMNS = frozenset({
-    'title', 'channel_name', 'yt_view_count', 'personal_view_count',
-    'date_added', 'date_last_viewed', 'date_published',
-})
-ALLOWED_SORT_DIRS = frozenset({'asc', 'desc'})
-
-# Filter presets. Keep the keys/values in sync with the duration/added_within <select> options in webapp/templates/index.html.
-_DURATION_BUCKETS = {
-    "short": "v.duration_seconds < 300",
-    "medium": "v.duration_seconds >= 300 AND v.duration_seconds < 1200",
-    "long": "v.duration_seconds >= 1200",
-}
-_ADDED_WITHIN_DAYS = frozenset({7, 30, 90, 365})
-
-# Values the ?fetch_status= filter accepts. "dead" is the useful one — "show me
-# everything that is no longer watchable" — and the three concrete statuses let the
-# user narrow further. Keep in sync with the <select> in webapp/templates/index.html
-# and with FetchStatusFilter in webapp/video_filters.py.
-_FETCH_STATUS_CLAUSES = {
-    "ok": "v.fetch_status = 'ok'",
-    # COALESCE, not a bare `!= 'ok'`: SQL three-valued logic makes
-    # `NULL != 'ok'` evaluate to NULL, not true, so a row whose status was never
-    # written would be excluded from "dead" *and* from the default "ok" view —
-    # unreachable from the main list by any filter.
-    "dead": "COALESCE(v.fetch_status, '') != 'ok'",
-    "deleted": "v.fetch_status = 'deleted'",
-    "private": "v.fetch_status = 'private'",
-    "error": "v.fetch_status = 'error'",
-}
+_NO_FILTERS = VideoListFilters()
 
 # Shared SQL for "a video row plus its Tag names". Every query using these GROUPs
 # BY v.id, so GROUP_CONCAT collapses the joined rows into one comma-separated
@@ -66,134 +41,109 @@ def _to_video_dicts(rows) -> list[dict]:
     return result
 
 
-def _build_where(*, channel=None, tag=None, search=None, favorites_only=False,
-                 unwatched_only=False, duration=None, added_within=None,
-                 fetch_status=None):
-    params = []
-    # The status clause is REPLACED, not appended to: the default "only watchable
-    # videos" view is itself a fetch_status filter, so appending would produce
-    # `fetch_status = 'ok' AND fetch_status = 'deleted'` and always match nothing.
-    if fetch_status is not None:
-        if fetch_status not in _FETCH_STATUS_CLAUSES:
-            raise ValueError(f"Invalid fetch_status: {fetch_status!r}")
-        status_clause = _FETCH_STATUS_CLAUSES[fetch_status]
-    else:
-        status_clause = _FETCH_STATUS_CLAUSES["ok"]
-    clauses = [status_clause, "v.is_hidden = 0"]
-    if channel:
-        # By name, plus everything else from that channel: one renamed on YouTube has its old
-        # name on some videos and its new one on others.
-        clauses.append("(v.channel_name = ? OR v.channel_id IN "
-                       "(SELECT channel_id FROM videos WHERE channel_name = ? AND channel_id != ''))")
-        params += [channel, channel]
-    if tag:
-        clauses.append(
-            "v.id IN (SELECT video_id_fk FROM video_tag_computed "
-            "WHERE tag_id_fk = (SELECT id FROM tags WHERE name = ?))"
-        )
-        params.append(tag)
-    if search:
-        pattern = r'\b' + re.escape(search)
-        clauses.append(
-            "(REGEXP(?, v.title) OR REGEXP(?, v.description)"
+def _conditions(filters: VideoListFilters) -> dict[str, tuple[str, list]]:
+    """Each filter's SQL condition and its parameters. Availability always has one."""
+    found: dict[str, tuple[str, list]] = {"fetch_status": ("v.fetch_status = 'ok'", [])}
+    if filters.search:
+        pattern = r"\b" + re.escape(filters.search)
+        found["search"] = (
+            "REGEXP(?, v.title) OR REGEXP(?, v.description)"
             # YouTube tags as well as Tags: a search may name either.
             " OR v.id IN (SELECT vt.video_id_fk FROM video_tags vt"
             "             JOIN tags t ON t.id = vt.tag_id_fk"
             "             WHERE t.is_canonical = 0 AND REGEXP(?, t.name))"
             " OR v.id IN (SELECT vt.video_id_fk FROM video_tag_computed vt"
-            "             JOIN tags t ON t.id = vt.tag_id_fk WHERE REGEXP(?, t.name)))"
-        )
-        params.extend([pattern] * 4)
-    if favorites_only:
-        clauses.append("v.is_favorite = 1")
-    if unwatched_only:
-        clauses.append("v.personal_view_count = 0")
-    if duration is not None:
-        if duration not in _DURATION_BUCKETS:
-            raise ValueError(f"Invalid duration: {duration!r}")
-        clauses.append(f"({_DURATION_BUCKETS[duration]})")
-    if added_within is not None:
-        if added_within not in _ADDED_WITHIN_DAYS:
-            raise ValueError(f"Invalid added_within: {added_within!r}")
-        clauses.append("v.date_added >= date('now', ?)")
-        params.append(f"-{added_within} days")
-    where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-    return where_sql, params
+            "             JOIN tags t ON t.id = vt.tag_id_fk WHERE REGEXP(?, t.name))", [pattern] * 4)
+    if filters.favorites_only:
+        found["favorites"] = ("v.is_favorite = 1", [])
+    if filters.tag:
+        found["tag"] = ("v.id IN (SELECT video_id_fk FROM video_tag_computed "
+                        "WHERE tag_id_fk = (SELECT id FROM tags WHERE name = ?))", [filters.tag])
+    if filters.channel:
+        # By name, plus everything else from that channel: one renamed on YouTube has its old
+        # name on some videos and its new one on others.
+        found["channel"] = ("v.channel_name = ? OR v.channel_id IN "
+                            "(SELECT channel_id FROM videos WHERE channel_name = ? AND channel_id != '')",
+                            [filters.channel] * 2)
+    for name, choices in CHOICES.items():
+        if value := getattr(filters, name):
+            found[name] = (choices[value].condition, [])
+    return found
 
 
-def get_all_videos(
-    conn: sqlite3.Connection,
-    sort_by: str = 'date_added',
-    sort_dir: str = 'desc',
-    channel: str | None = None,
-    tag: str | None = None,
-    search: str | None = None,
-    page: int = 1,
-    page_size: int | None = None,
-    group: str | None = None,
-    favorites_only: bool = False,
-    unwatched_only: bool = False,
-    unwatched_first: bool = False,
-    duration: str | None = None,
-    added_within: int | None = None,
-    fetch_status: str | None = None,
-) -> list[dict]:
-    if sort_by not in ALLOWED_SORT_COLUMNS:
-        raise ValueError(f"Invalid sort_by: {sort_by!r}")
-    if sort_dir not in ALLOWED_SORT_DIRS:
-        raise ValueError(f"Invalid sort_dir: {sort_dir!r}")
+def _where(conditions: Iterable[tuple[str, list]]) -> tuple[str, list]:
+    """Archived videos are never in the library, whatever the filters."""
+    conditions = list(conditions)
+    return ("WHERE v.is_hidden = 0" + "".join(f" AND ({sql})" for sql, _ in conditions),
+            [p for _, params in conditions for p in params])
 
-    where_sql, params = _build_where(
-        channel=channel, tag=tag, search=search, favorites_only=favorites_only,
-        unwatched_only=unwatched_only, duration=duration, added_within=added_within,
-        fetch_status=fetch_status,
-    )
 
-    limit_sql = ""
-    if page_size is not None:
-        limit_sql = "LIMIT ? OFFSET ?"
-        params = params + [page_size, (page - 1) * page_size]
-
-    order_sql = f"v.{sort_by} {sort_dir}"
-    if group == "channel":
-        order_sql = f"v.channel_name ASC, {order_sql}"
-    if unwatched_first:
-        order_sql = f"v.personal_view_count > 0, {order_sql}"
-
-    sql = f"""
+def _list_videos(conn, where_sql: str, params: list, order_sql: str, limit: int | None, offset: int) -> list[dict]:
+    return _to_video_dicts(conn.execute(f"""
         SELECT v.*, {_TAGS_SELECT}
         FROM videos v
         {_TAGS_JOIN}
         {where_sql}
         GROUP BY v.id
-        ORDER BY {order_sql}
-        {limit_sql}
-    """
-    return _to_video_dicts(conn.execute(sql, params).fetchall())
+        ORDER BY {order_sql}, v.id DESC
+        LIMIT ? OFFSET ?
+    """, [*params, -1 if limit is None else limit, offset]).fetchall())
 
 
-def count_videos(
-    conn: sqlite3.Connection,
-    channel: str | None = None,
-    tag: str | None = None,
-    search: str | None = None,
-    favorites_only: bool = False,
-    unwatched_only: bool = False,
-    duration: str | None = None,
-    added_within: int | None = None,
-    fetch_status: str | None = None,
-) -> int:
-    where_sql, params = _build_where(
-        channel=channel, tag=tag, search=search, favorites_only=favorites_only,
-        unwatched_only=unwatched_only, duration=duration, added_within=added_within,
-        fetch_status=fetch_status,
-    )
-    sql = f"""
-        SELECT COUNT(DISTINCT v.id)
-        FROM videos v
-        {where_sql}
+def get_all_videos(conn: sqlite3.Connection, filters: VideoListFilters = _NO_FILTERS, *,
+                   limit: int | None = None, offset: int = 0, without: Collection[str] = ()) -> list[dict]:
+    """`without` leaves out the videos with these YouTube ids."""
+    order_sql = SORTS[filters.sort].order
+    if filters.group == GroupBy.CHANNEL:
+        order_sql = f"v.channel_name COLLATE words NULLS LAST, v.channel_name, {order_sql}"
+    conditions = _conditions(filters)
+    if without:
+        conditions["without"] = ("v.video_id NOT IN (SELECT value FROM json_each(?))", [json.dumps(list(without))])
+    return _list_videos(conn, *_where(conditions.values()), order_sql, limit, offset)
+
+
+def count_videos(conn: sqlite3.Connection, filters: VideoListFilters = _NO_FILTERS) -> int:
+    where_sql, params = _where(_conditions(filters).values())
+    return conn.execute(f"SELECT COUNT(*) FROM videos v {where_sql}", params).fetchone()[0]
+
+
+def count_choices(conn: sqlite3.Connection, filters: VideoListFilters) -> dict[str, dict[str, int]]:
+    """How many videos each choice of each filter would leave, with the other filters kept.
+    A choice that would leave none is absent.
+
+    One pass over the videos the search finds, because searching is the slow part: each video
+    is asked which filters it passes and which choices fit it.
     """
-    return conn.execute(sql, params).fetchone()[0]
+    conditions = _conditions(filters)
+    where_sql, where_params = _where(conditions.pop(name) for name in ("search", "favorites") if name in conditions)
+    asked = [(name, sql, params) for name, (sql, params) in conditions.items()]
+    choices = [(name, value, choice.condition) for name, options in CHOICES.items() for value, choice in options.items()]
+    columns = ", ".join(f"({sql})" for sql in [*(sql for _, sql, _ in asked), *(sql for _, _, sql in choices)])
+    videos = conn.execute(f"SELECT v.id, v.channel_name, v.channel_id, {columns} FROM videos v {where_sql}",
+                          [p for _, _, params in asked for p in params] + where_params).fetchall()
+
+    tags: dict[int, list[str]] = {}
+    for video, name in conn.execute(
+            "SELECT c.video_id_fk, t.name FROM video_tag_computed c JOIN tags t ON t.id = c.tag_id_fk"):
+        tags.setdefault(video, []).append(name)
+    names: dict[str, set[str]] = {}  # every name each channel has had
+    for channel, name in conn.execute(
+            "SELECT DISTINCT channel_id, channel_name FROM videos WHERE channel_id != '' AND channel_name IS NOT NULL"):
+        names.setdefault(channel, set()).add(name)
+
+    counts: dict[str, Counter] = {name: Counter() for name in ("tag", "channel", *CHOICES)}
+    for video, name, channel, *answers in videos:
+        failed = {asked[i][0] for i in range(len(asked)) if not answers[i]}
+        if len(failed) > 1:
+            continue
+        # One that fails a single filter only counts among that filter's own choices.
+        fits = [("tag", t) for t in tags.get(video, ())]
+        fits += [("channel", n) for n in names.get(channel, set()) | ({name} if name else set())]
+        fits += [(f, value) for (f, value, _), yes in zip(choices, answers[len(asked):], strict=True) if yes]
+        for f, value in fits:
+            if not failed or f in failed:
+                counts[f][value] += 1
+    return {name: dict(counter) for name, counter in counts.items()}
 
 
 def get_videos_status_batch(conn: sqlite3.Connection, video_ids: list[str]) -> dict[str, str]:
@@ -229,7 +179,7 @@ def get_counts(conn: sqlite3.Connection) -> dict[str, int]:
 
     return {
         "videos": count_videos(conn),
-        "favorites": count_videos(conn, favorites_only=True),
+        "favorites": count_videos(conn, VideoListFilters(favorites_only=True)),
         "watch_later": count("watch_later"),
         "channels": count_channels(conn),
         "tags": count("tags WHERE is_canonical = 1"),
@@ -288,34 +238,12 @@ def delete_video(conn: sqlite3.Connection, video_id: str) -> None:
     conn.commit()
 
 
-def get_hidden_videos(
-    conn: sqlite3.Connection,
-    sort_by: str = 'date_added',
-    sort_dir: str = 'desc',
-    page: int = 1,
-    page_size: int | None = None,
-) -> list[dict]:
-    if sort_by not in ALLOWED_SORT_COLUMNS:
-        raise ValueError(f"Invalid sort_by: {sort_by!r}")
-    if sort_dir not in ALLOWED_SORT_DIRS:
-        raise ValueError(f"Invalid sort_dir: {sort_dir!r}")
-    limit_sql = ""
-    params: list[Any] = []
-    if page_size is not None:
-        limit_sql = "LIMIT ? OFFSET ?"
-        params = [page_size, (page - 1) * page_size]
-    # No fetch_status filter here, unlike _build_where: a video you archived
-    # should stay visible on the Archived page even if its metadata fetch failed.
-    sql = f"""
-        SELECT v.*, {_TAGS_SELECT}
-        FROM videos v
-        {_TAGS_JOIN}
-        WHERE v.is_hidden = 1
-        GROUP BY v.id
-        ORDER BY v.{sort_by} {sort_dir}
-        {limit_sql}
-    """
-    return _to_video_dicts(conn.execute(sql, params).fetchall())
+def get_hidden_videos(conn: sqlite3.Connection, sort: str = "newest", *,
+                      limit: int | None = None, offset: int = 0) -> list[dict]:
+    """Archived videos, including those that can't be watched any more."""
+    if sort not in SORTS:
+        raise ValueError(f"No such sort: {sort!r}")
+    return _list_videos(conn, "WHERE v.is_hidden = 1", [], SORTS[sort].order, limit, offset)
 
 
 def count_hidden_videos(conn: sqlite3.Connection) -> int:

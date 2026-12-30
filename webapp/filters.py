@@ -68,7 +68,7 @@ def card_stats(video: dict, place: str, sort: str | None = None, *, now: datetim
     times = video.get("personal_view_count") or 0
     opened = {0: "Not opened yet", 1: "Opened once", 2: "Opened twice"}.get(times, f"Opened {times} times")
     if place == "rediscover":
-        sort = "date_last_viewed" if times else None  # it has its own order
+        sort = "last-opened" if times else None  # it has its own order
 
     def dated(label: str, column: str) -> str:
         when = ago(video.get(column), now=now)
@@ -78,11 +78,11 @@ def card_stats(video: dict, place: str, sort: str | None = None, *, now: datetim
         first = dated("Queued", "queue_added_at")
     elif place == "archived":
         first = dated("Archived", "date_hidden")
-    elif sort == "date_last_viewed":
+    elif sort in ("last-opened", "longest-unopened"):
         return (dated("Last opened", "date_last_viewed") if times else "") or opened
-    elif sort == "date_published":
+    elif sort in ("published", "published-oldest"):
         first = dated("Published", "date_published")
-    elif sort == "yt_view_count":
+    elif sort == "views":
         views = video.get("yt_view_count")
         first = "" if views is None else f"{format_view_count(views)} view{'' if views == 1 else 's'}"
     else:

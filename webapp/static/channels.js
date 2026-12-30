@@ -51,9 +51,9 @@ function startChannels({ reload = () => location.reload() } = {}) {
     shelf = found && startShelf(found, state);
   }
   showShelf();
-  // A search, or the browser's Back, replaces it. Not on htmx:oobAfterSwap: until it settles,
+  // A search replaces it. Not on htmx:oobAfterSwap: until it settles,
   // the new shelf has the old one's class, so it isn't yet collapsed or open as it will be.
-  for (const type of ['htmx:afterSettle', 'htmx:historyRestore']) on(type, () => showShelf());
+  on('htmx:afterSettle', () => showShelf());
 
   /** The heading's count, and Explore. The list below keeps its loaded pages. */
   async function reloadTop(shelfState) {

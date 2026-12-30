@@ -1,15 +1,12 @@
-<div id="rediscover-filter-state" hx-swap-oob="true" data-active="{{ '1' if (active_filter_count or current_search) else '0' }}" hidden></div>
+{% if is_fragment %}{% include "_filter_line.html" %}{% endif %}
 <div id="video-container">
 {% if groups %}
   {% for grp in groups %}
   <section class="group">
-    <h2>{% if grp.tag %}{{ grp.tag.name }}{% else %}Untagged{% endif %}</h2>
-    {% set grp_videos = grp.videos %}
+    <h2>{{ grp.tag.name }}</h2>
     <div class="video-grid">
-      {% for video in grp_videos %}
+      {% for video in grp.videos %}
       {% include "_video_card.html" %}
-      {% else %}
-      <p class="empty">No videos found.</p>
       {% endfor %}
     </div>
   </section>
@@ -35,19 +32,13 @@
   <div id="video-grid" class="video-grid">
     {% for video in videos %}
     {% include "_video_card.html" %}
-    {% else %}
-    <p class="empty">No videos found.</p>
     {% endfor %}
   </div>
-  <div id="load-more">
-    {% if next_url %}
-    <button class="load-more-btn"
-            hx-get="{{ next_url }}&append=1"
-            hx-target="#video-grid"
-            hx-swap="beforeend">
-      Load more
-    </button>
-    {% endif %}
-  </div>
+  <p class="empty-state">
+    {% if clear_url %}No videos match. <a href="{{ clear_url }}" data-clear>Clear all</a>
+    {% elif filters.favorites_only %}No favorites yet. Choose “Add to favorites” in a video’s ••• menu.
+    {% else %}No videos yet. Save one with the browser extension or the bookmarklet.{% endif %}
+  </p>
+  {% include "_load_more_button.html" %}
 {% endif %}
 </div>

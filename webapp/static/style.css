@@ -79,32 +79,40 @@ main { width: 100%; max-width: 1500px; padding: 1.75rem 2.25rem 4rem; }
 input, select { background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-input); padding: 0.4rem 0.6rem; border-radius: 8px; }
 input[type=checkbox] { accent-color: var(--accent); }
 
-/* Toolbar */
-.toolbar { margin-bottom: 1rem; }
-.toolbar-row { display: flex; gap: 0.5rem; align-items: center; }
-.reset-btn { color: var(--text-muted); font-size: var(--font-size-sm); text-decoration: none; padding: 0.4rem 0.8rem; white-space: nowrap; border: 1px solid var(--border-input); border-radius: 4px; }
-.reset-btn:hover { border-color: var(--border-strong); color: var(--text); }
-.toolbar p { color: var(--text-muted); font-size: var(--font-size-sm); margin: 0.5rem 0 0; }
-
-.filter-panel { display: none; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.6rem 0 0; }
-.filter-panel.is-open { display: flex; }
-
-.filter-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: var(--on-accent);
-  border-radius: 10px;
-  font-size: var(--font-size-2xs);
-  font-weight: var(--font-weight-bold);
-  padding: 0 0.35rem;
-  min-width: 1rem;
-  line-height: 1.4;
-  margin-left: 0.2rem;
+/* The library: search, filters, and the line with the count and the sort */
+.search-row { position: relative; display: flex; gap: 0.6rem; margin-bottom: 0.75rem; }
+.search-box { flex: 1; min-width: 0; height: 2.75rem; padding: 0 1rem; border-radius: 10px; }
+.filters-button { height: 2.75rem; padding: 0 1.1rem; background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-input); border-radius: 10px; cursor: pointer; white-space: nowrap; }
+.filters-button:hover { border-color: var(--border-strong); }
+.filters-button[aria-expanded=true] { border-color: var(--accent); color: var(--accent); }
+.filter-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); z-index: 10; width: min(46rem, 100%); display: grid; grid-template-columns: 1fr 1fr; gap: 1.1rem 1.5rem; padding: 1.4rem; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); }
+.filter-panel[hidden] { display: none; }
+.filter { min-width: 0; margin: 0; padding: 0; border: 0; }
+.filter > span, .filter legend { display: block; margin-bottom: 0.35rem; padding: 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
+.filter select { width: 100%; }
+.filter--wide { grid-column: 1 / -1; }
+.choice-row { display: flex; border: 1px solid var(--border-input); border-radius: 8px; }
+.choice-row label { flex: 1; position: relative; display: flex; cursor: pointer; }
+.choice-row label + label { border-left: 1px solid var(--border-input); }
+.choice-row input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.choice-row span { flex: 1; padding: 0.45rem 0.4rem; border-radius: 7px; text-align: center; font-size: var(--font-size-sm); }
+.choice-row :checked + span { background: var(--accent-soft); color: var(--accent); font-weight: var(--font-weight-semibold); }
+.choice-row :disabled, .choice-row :disabled + span { color: var(--text-muted); cursor: default; }
+.choice-row :focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 800px) {
+  .filter-panel { grid-template-columns: 1fr; }
+  .choice-row { flex-direction: column; }
+  .choice-row label + label { border: 0; border-top: 1px solid var(--border-input); }
 }
 
-.secondary-btn--active { border-color: var(--border-strong); color: var(--text); }
+.list-row, .filter-labels, .list-order { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.list-row { margin-bottom: 1.5rem; }
+.list-order { margin-left: auto; }
+.video-count { margin: 0 0.25rem 0 0; color: var(--text-muted); }
+.filter-label { display: inline-flex; gap: 0.4rem; max-width: 20rem; min-height: 1.9rem; align-items: center; padding: 0 0.75rem; background: var(--accent-soft); color: var(--accent); border: 0; border-radius: 99px; font-size: var(--font-size-sm); cursor: pointer; }
+.filter-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-label:hover { background: var(--bg-hover); }
+.filter-labels a { padding: 0.3rem; font-size: var(--font-size-sm); }
 
 /* Video grid */
 .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 1.75rem 1.25rem; }
@@ -516,19 +524,6 @@ form { margin: 0 0 1.5rem; }
 
 .favorite-btn--active { opacity: 1 !important; }
 .favorite-btn--active, .favorite-btn:hover { color: #f5c518; } /* fixed: replaced with the menu */
-
-/* Filter toggle (favorites checkbox in toolbar) */
-.filter-toggle {
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: var(--font-size-sm);
-  color: var(--text);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.filter-toggle input { cursor: pointer; }
 
 .thumb-actions-right {
   position: absolute;

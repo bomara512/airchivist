@@ -124,7 +124,7 @@ class TestCardStats:
         "date_hidden": NOW - timedelta(days=2), "personal_view_count": 1, "yt_view_count": 1_200_000,
     }
 
-    def line(self, place="list", sort="date_added", **changed):
+    def line(self, place="list", sort="newest", **changed):
         video = {k: str(v) if isinstance(v, date) else v for k, v in (self.VIDEO | changed).items()}
         return card_stats(video, place, sort, now=NOW)
 
@@ -146,23 +146,25 @@ class TestCardStats:
         assert self.line("rediscover", personal_view_count=0) == "Saved 7 months ago · Not opened yet"
 
     @pytest.mark.parametrize("sort, words", [
-        ("yt_view_count", "1.2M views · Opened once"),
-        ("date_published", "Published 2 years ago · Opened once"),
-        ("date_last_viewed", "Last opened 6 months ago"),
+        ("views", "1.2M views · Opened once"),
+        ("published", "Published 2 years ago · Opened once"),
+        ("published-oldest", "Published 2 years ago · Opened once"),
+        ("last-opened", "Last opened 6 months ago"),
+        ("longest-unopened", "Last opened 6 months ago"),
         ("title", "Saved 7 months ago · Opened once"),
     ])
     def test_shows_what_the_list_is_sorted_by(self, sort, words):
         assert self.line(sort=sort) == words
 
     def test_one_view(self):
-        assert self.line(sort="yt_view_count", yt_view_count=1) == "1 view · Opened once"
+        assert self.line(sort="views", yt_view_count=1) == "1 view · Opened once"
 
     def test_sorting_the_list_leaves_rediscover_alone(self):
-        assert self.line("rediscover", "yt_view_count") == "Last opened 6 months ago"
+        assert self.line("rediscover", "views") == "Last opened 6 months ago"
 
     @pytest.mark.parametrize("place, sort, missing", [
-        ("list", "date_added", "date_added"), ("list", "date_published", "date_published"),
-        ("list", "yt_view_count", "yt_view_count"), ("list", "date_last_viewed", "date_last_viewed"),
+        ("list", "newest", "date_added"), ("list", "published", "date_published"),
+        ("list", "views", "yt_view_count"), ("list", "last-opened", "date_last_viewed"),
         ("rediscover", "", "date_last_viewed"), ("watch_later", "", "queue_added_at"), ("archived", "", "date_hidden"),
     ])
     def test_a_missing_part_is_left_out(self, place, sort, missing):

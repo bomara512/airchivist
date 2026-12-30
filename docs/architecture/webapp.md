@@ -34,14 +34,14 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 | `webapp/tag_routes.py` | The tag page and card-menu routes (blueprint `tags`) |
 | `webapp/api.py` | Decorators every extension-facing route goes through |
 | `webapp/callers.py` | Which pages may call what; refuses other websites |
-| `webapp/video_filters.py`, `webapp/pagination.py` | The main list's query-string state; page links |
+| `webapp/video_filters.py`, `webapp/pagination.py` | The library's filters, choices and sorts; page links |
 | `webapp/filters.py` | Jinja2 filters and user-facing label strings |
 | `webapp/llm_tagger.py` | The AI calls |
 | `webapp/backup.py` | Backing up and restoring the library |
 | `webapp/timeutil.py` | `as_utc()`, shared by `filters.py` and the DB layer |
 | `webapp/db/` | Every SQL statement, by domain (below) |
 | `webapp/templates/` | One template per page; names starting with `_` are partials |
-| `webapp/static/` | `style.css`; `tags.js` (tag page), `video-cards.js` with `menu.js`, `tag-panel.js` and `notice.js` (video cards), `tag-shared.js` (used by both), `channels.js`, `shelf.js` (Rediscover and Explore); `htmx.min.js`, vendored so nothing loads from a CDN |
+| `webapp/static/` | `style.css`; `tags.js` (tag page), `video-cards.js` with `menu.js`, `tag-panel.js` and `notice.js` (video cards), `tag-shared.js` (used by both), `filters.js` (the library's form), `channels.js`, `shelf.js` (Rediscover and Explore); `htmx.min.js`, vendored so nothing loads from a CDN |
 
 ---
 
@@ -52,6 +52,7 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 | File | Responsibility |
 |---|---|
 | `__init__.py` | Re-exports public API from all submodules |
+| `connection.py` | What a connection needs before use: search and sorting functions |
 | `videos.py` | Video CRUD, filtering, pagination, menu counts |
 | `tags.py` | Tags and YouTube tags: create, delete, merge, hand edits, lookups |
 | `tag_actions.py` | Every change the tag page makes, each with its undo |
@@ -98,32 +99,30 @@ Signatures are in the code; these are the points it doesn't make obvious.
 - `collapse_case_variants` runs only through `--normalize-tags`, never at startup.
 - `FetchStatus` and `MatchType` are StrEnums in `crawler/models.py`.
 
-`get_all_videos` and `count_videos` share a `_build_where` helper that composes the `WHERE` clause and params list from the filter arguments; its parameters are keyword-only so the two call sites cannot drift positionally. `is_hidden = 0` is always applied as a base condition — hidden videos are never shown in the main index regardless of status. The status condition is different: by default it's `v.fetch_status = 'ok'` (only watchable videos show), but this is itself just one entry in the `fetch_status` filter below, not a separate hardcoded clause — see that section for why. `get_hidden_videos` deliberately does *not* use `_build_where` and applies no `fetch_status` filter: a video you archived should stay visible on the Archived page even if its metadata fetch failed, so the two cannot be merged. `get_all_videos` appends `LIMIT ? OFFSET ?` when `page_size` is not `None`. The `sort_by` column name is validated against `ALLOWED_SORT_COLUMNS` before string interpolation (column names cannot be parameterized in SQLite). `sort_dir` is validated against `{'asc', 'desc'}`.
+`get_all_videos`, `count_videos` and `count_choices` all take a `VideoListFilters` (`webapp/video_filters.py`), and
+`_conditions` turns it into one SQL condition per filter. Two are always there:
 
-`_build_where` also accepts four quick-filter params, alongside the existing `favorites_only`:
+- Archived videos are never listed. The Archived page has its own query, without an availability condition, because an
+  archived video should stay visible there even if it can no longer be watched.
+- Availability is "can be watched" unless another is chosen, which *replaces* it. Added to it, the two would never both
+  be true, and the filter would quietly find nothing. "Unavailable, any reason" also covers a video whose status was
+  never written: `NULL != 'ok'` isn't true in SQL, so it would otherwise be in neither list.
 
-- `unwatched_only: bool` — adds `v.personal_view_count = 0`.
-- `duration: str | None` — one of `"short"`, `"medium"`, `"long"`, looked up in the `_DURATION_BUCKETS` allow-list (`short` < 5 min, `medium` 5–20 min, `long` >= 20 min, all on `v.duration_seconds`). A video with a NULL `duration_seconds` matches none of the three buckets — accepted, since guessing a bucket for missing data would be more misleading than omitting it.
-- `added_within: int | None` — one of `7`, `30`, `90`, `365` (days), validated against the `_ADDED_WITHIN_DAYS` frozenset, then applied as `v.date_added >= date('now', '-N days')`.
-- `fetch_status: str | None` — one of `"ok"`, `"dead"`, `"deleted"`, `"private"`, `"error"`, looked up in the `_FETCH_STATUS_CLAUSES` allow-list. `"dead"` is `COALESCE(v.fetch_status, '') != 'ok'` — "show me everything the refresh (see `docs/architecture/crawler.md`) found is no longer watchable" — and the three concrete statuses narrow further. The `COALESCE` is load-bearing, not defensive: SQL three-valued logic evaluates `NULL != 'ok'` to `NULL` rather than true, so a row whose `fetch_status` was never written was excluded from `"dead"` *and* from the default `"ok"` view — unreachable from the main list by any filter at all (fixed 2026-09-26). **This clause replaces the base status condition rather than appending to it.** The default "only watchable videos" view is itself expressed as `_FETCH_STATUS_CLAUSES["ok"]`, so if a passed-in `fetch_status` clause were *appended* to a hardcoded `v.fetch_status = 'ok'` base clause, the two would conjoin into e.g. `fetch_status = 'ok' AND fetch_status = 'deleted'`, which no row can ever satisfy — the filter would silently return zero rows instead of erroring, and every test that only checks "the right rows came back" for the *other* filters would still pass, hiding the bug. `_build_where` picks exactly one status clause (the requested one, or `"ok"` if none was requested) and uses that alone.
+**`count_choices`** says how many videos each choice in the filter panel would leave. It goes once over what the search
+finds, asking of each video which filters it passes and which choices fit it, because searching is the slow part. A
+video that fails exactly one filter still counts among that filter's own choices. The main test compares every count
+with `count_videos` after making that choice.
 
-Both allow-lists — plus `_FETCH_STATUS_CLAUSES` — live next to `_build_where` in `webapp/db/videos.py`. As with `sort_by`, an unrecognized `duration`, `added_within`, or `fetch_status` raises `ValueError` rather than being interpolated — the `index` route's `try/except ValueError: abort(400)` (see below) turns that into an HTTP 400, e.g. `/?duration=epic`. `fetch_status` reaches the `index` route via `VideoListFilters.fetch_status` (see the toolbar section below) and a `<select name="fetch_status">`; cards whose own `fetch_status` is not `ok` also carry an availability badge (see "Availability badge" below), so a "dead" video is recognizable when mixed into a grouped or sorted view, not just when filtered to alone.
-
-`unwatched_first: bool` (on `get_all_videos` only, not `_build_where`) is not a filter — it doesn't exclude any videos. It's an ORDER BY modifier: when set, `v.personal_view_count > 0` is prepended to the ORDER BY, ahead of whichever `sort_by`/`sort_dir` is active, so all unwatched videos surface before watched ones while the chosen sort still governs order within each group. Same composition pattern as `group == "channel"` prepending `channel_name ASC` (see Grouping below) — both stack as ORDER BY prefixes rather than replacing the base sort.
+**Sorts** are `SORTS`, each a label and its SQL. Every order ends with the newest row first, so equal videos always fall
+the same way. Missing dates and titles come last in both directions. Titles and channel names compare without regard to
+capitals in any alphabet, through the `words` collation in `webapp/db/connection.py`; SQLite's own knows only English.
 
 The `search` filter matches against three sources, all using word-prefix regex (`\bterm`, case-insensitive):
 1. `v.title`
 2. `v.description`
 3. The video's YouTube tags (`video_tags`) and its Tags (`video_tag_computed`)
 
-So searching a tag name surfaces every video carrying that tag even if the word appears in no title or description. A fourth source — per-tag keywords, via a `tag_keywords` table — was removed on 2026-09-25: the table's only UI had been deleted, so nothing could write a row and the join could never match. Matching is word-prefix — "prik" will not match "pa**prik**a" (mid-word) but will match "prikling". This requires a Python `regexp` function registered on each SQLite connection via `conn.create_function("regexp", 2, _regexp)` in `app.py`'s `before_request` and in the test fixtures.
-
-```python
-ALLOWED_SORT_COLUMNS = frozenset({
-    'title', 'channel_name', 'yt_view_count', 'personal_view_count',
-    'date_added', 'date_last_viewed', 'date_published'
-})
-```
+So searching a tag name surfaces every video carrying that tag even if the word appears in no title or description. A fourth source — per-tag keywords, via a `tag_keywords` table — was removed on 2026-09-25: the table's only UI had been deleted, so nothing could write a row and the join could never match. Matching is word-prefix — "prik" will not match "pa**prik**a" (mid-word) but will match "prikling". This requires a Python `regexp` function registered on each SQLite connection by `prepare_connection` in `webapp/db/connection.py`, which the app and the tests both use.
 
 `record_visit` adds 1 to `personal_view_count`, dates `date_last_viewed` and takes the video out of Rediscover.
 
@@ -256,7 +255,7 @@ This is transparent to the user — the click feels like a direct link — while
 
 1. **Tag definitions**: A tag has a name (e.g., "guitar tutorials") and a list of YouTube tags it includes. Tags are stored in the `tags` table shared with the crawler.
 
-2. **Matching by name**: `_build_where`'s `search` clause matches a term against `tags.name` (alongside title and description) with a word-prefix regex, so a tag's name makes every video carrying it findable. Two earlier attempts at a richer keyword layer are both gone: a standalone `keyword_matcher` module that *grouped* videos by keyword (deleted 2026-09-24, no callers, superseded by includes + LLM suggestions), and a `tag_keywords` table that fed *search* (deleted 2026-09-25 — its editing UI had been removed, leaving no way to write a row, so the search join could never match). Includes now carry the "several spellings mean one tag" job those were reaching for.
+2. **Matching by name**: the library's search matches a term against `tags.name` (alongside title and description) with a word-prefix regex, so a tag's name makes every video carrying it findable. Two earlier attempts at a richer keyword layer are both gone: a standalone `keyword_matcher` module that *grouped* videos by keyword (deleted 2026-09-24, no callers, superseded by includes + LLM suggestions), and a `tag_keywords` table that fed *search* (deleted 2026-09-25 — its editing UI had been removed, leaving no way to write a row, so the search join could never match). Includes now carry the "several spellings mean one tag" job those were reaching for.
 
 ### How a video's Tags are worked out
 
@@ -424,44 +423,31 @@ The four background/foreground pairs are **literal hex values, not design tokens
 
 ### Main View (`index.html`)
 
-**Filter controls** (above the grid, no Apply button):
+**Search, filters and sort** are one form. A change is sent at once, 300 ms after the last key when typing, and there is no
+Apply button. Each choice in the panel shows how many videos it would leave; one that would leave none can't be chosen,
+unless it already is. The address leaves out whatever isn't in use, so it can be bookmarked and shared.
 
-All filters live in a single `<form>` wired with HTMX:
+- Closest existing part: the Channels page's form. Different: the panel, because the library has more filters than fit
+  in a row, and labels for the ones that are on, because a closed panel would hide them.
+- **An answer replaces the list and three small parts beside it** (`_filter_line.html`): the count, the labels and
+  `#filter-state`, which holds the counts for `filters.js`. The form itself stays, so the control in use keeps the
+  keyboard. The count's element also stays, or screen readers wouldn't read out the new number.
+- `filters.js` never sets the controls from an answer, only when the page loads: you may have typed more since asking.
+- **Back reloads the page** (`historyCacheSize: 0` in `base.html`). htmx's saved copy of a page brings its controls back
+  as they were first drawn, not as they were left, and would show a list the filters don't describe. The cost is that
+  videos added with "Load more" have to be loaded again.
+- "Clear all" also clears the search, and keeps the sort, the grouping and Favorites. It is a link, so it works in a new
+  tab.
+- "8 of 40 videos" compares with everything of the same availability: 12 deleted videos aren't "12 of 40" watchable ones.
+- Archiving or undoing asks for the small parts again (`?part=filters`), so the count stays right.
+- A sort or a filter choice that doesn't exist is a 400. Addresses from before 2026-12-29 (`sort_by`, `watch_status`)
+  open the library with those parts ignored.
 
-```html
-<form hx-get="/"
-      hx-target="#video-container"
-      hx-push-url="true"
-      hx-trigger="change from:select, keyup changed delay:300ms from:input[name=search]">
-```
+**Favorites** is the same page at `/?favorites=1`, without Rediscover. Following a tag or channel from it opens the library.
 
-- **Search input**: triggers after 300 ms pause in typing (`keyup changed delay:300ms`)
-- **Channel / sort-by / sort-dir / group selects**: trigger immediately on `change`
-- No Apply button — every change fires automatically
-- **Reset link** (`<a href="/">Reset</a>`) outside the form performs a full page navigation to `/`, restoring all controls to their default state
+**Grouping**: The Group select offers None, Channel and Tag. Both grouped modes use Prev/Next pagination (not Load more).
 
-HTMX swaps only `<div id="video-container">`, preserving the toolbar. `hx-push-url="true"` keeps the browser URL in sync so filters are bookmarkable and shareable. `#video-container` is defined inside `_video_container.html` itself (not by `index.html`, which just `{% include %}`s the partial) — this keeps it a sibling of the `#rediscover-filter-state` OOB marker described below rather than an ancestor, which matters because an element can't survive being replaced by its own parent's innerHTML swap.
-
-The route returns `_video_container.html` (partial) when the `HX-Request` header is present, or the full `index.html` on a direct load.
-
-The sort select uses human-readable labels (no underscores): Date Added, Title, YouTube Views, Times Watched, Last Viewed, Date Published. Values sent to the server remain the raw column names understood by `get_all_videos`.
-
-A canonical tag `<select name="tag">` is rendered between the channel dropdown and the sort-by dropdown, but only when at least one canonical tag has at least one associated video. Options are populated from `get_canonical_tags_for_filter_grouped`. Selecting a tag filters via the existing `?tag=` query param and `_build_where` logic.
-
-Four quick-filter controls sit alongside the favorites checkbox, all wired into the same auto-submitting HTMX form and the `Filters` badge count (`active_filter_count`, the `VideoListFilters.active_count` property, passed to both `index.html` and `_video_container.html` so the two templates share one definition of "a filter is active" — channel, tag, non-default sort/direction, group, favorites, watch status, duration, added-within, or fetch status; search does not count).
-
-- **Watch status** — a single `<select name="watch_status">` with three options: `""` (default, "Include watched"), `"unwatched"` ("Unwatched only" — a true filter, maps to `unwatched_only` in the route, excludes watched videos via `_build_where`), and `"unwatched_first"` ("Unwatched first" — not a filter, reorders instead of excluding; maps to `unwatched_first`, see `unwatched_first` under `get_all_videos` above). An unrecognized value falls back to `""` (all videos) rather than a 400, matching how an unrecognized `group` value is already handled — `watch_status` never touches `_build_where`'s raw-value validation since it's decomposed into the two booleans at the route level before either DB call. Contributes at most 1 to `active_filter_count` regardless of which non-default option is chosen (`watch_status != ""`).
-  - Originally shipped (2026-09-18) as two independent checkboxes ("Unwatched only" + "Unwatched first"), which allowed a confusing 4th state — both checked was a silent no-op, since filtering to unwatched-only videos leaves nothing for the "first" reordering to distinguish. Collapsed into one three-way select on 2026-09-19 to make invalid states unrepresentable.
-  - Briefly carried a `data-hint`-driven caption span next to the select explaining the current choice (to offset a plain `<select>` only showing the active label when closed), replaced the same day with self-explanatory option wording alone ("Include watched" contrasts against "Unwatched *only*" and "Unwatched *first*" without needing extra text) after considering and rejecting per-`<option>` `title` tooltips as the fix — those render unreliably across browsers for native `<select>` dropdowns, unlike `title` on ordinary buttons (e.g. the watched-toggle, shelf-refresh button) elsewhere in this app.
-- **Duration** — a `<select name="duration">` with "Any duration" plus the three `_DURATION_BUCKETS` options (Short/Medium/Long), mapped straight through to `_build_where`'s `duration` param.
-- **Added within** — a `<select name="added_within">` with "Any time" plus the four `_ADDED_WITHIN_DAYS` presets (7/30/90/365 days, labeled "Last 7 days" … "Last year"). The route casts the query string to `int` (falling back to `None` on a bad value) before passing it to `_build_where`.
-- **Availability** — a `<select name="fetch_status">` with "Available" (default, empty value) plus `_FETCH_STATUS_CLAUSES`'s four non-`ok` options: "Unavailable (any)" (`dead`), "Deleted", "Private", "Fetch error". Unlike `watch_status`, an unrecognized value here is *not* swallowed — it's passed straight through to `_build_where`, which raises `ValueError` on anything outside `_FETCH_STATUS_CLAUSES`, becoming the route's existing HTTP 400. This is the only quick filter that can widen the result set past the app's normal "only watchable videos" default rather than narrowing it — see the `_build_where` note above on why the clause replaces rather than appends.
-
-All four persist across pagination the same way the existing filters do, since `pagination_context` only strips `page`/`append` from the current query string.
-
-**Grouping**: The group select offers "No grouping" (default), "By channel", and "By tag". Both grouped modes use Prev/Next pagination (not Load more).
-
-- **By channel**: `get_all_videos` prepends `channel_name ASC` to the ORDER BY so all same-channel videos are adjacent. The route partitions the page of videos by `channel_name` in Python. Each video belongs to exactly one channel, so groups are clean.
+- **By channel**: `get_all_videos` puts the channel's name first in the ORDER BY so all same-channel videos are adjacent. The route partitions the page of videos by `channel_name` in Python. Each video belongs to exactly one channel, so groups are clean.
 - **By tag**: groups are built in Python from the `tags` field on each video (already limited to canonical tags). A video with multiple canonical tags appears in each relevant section. Groups are sorted alphabetically; videos with no canonical tags appear last in an "Untagged" section. SQL ORDER BY is not modified for tag grouping since one video can belong to many groups.
 
 Both modes produce a list of `{"tag": {"name": label}, "videos": [...]}` dicts consumed by the same `_video_container.html` partial. Pagination is applied at the video level before grouping, so a group may span pages if the library is large. Both live in `group_videos(videos, group)` in `webapp/video_filters.py`, not in the route.
@@ -484,7 +470,8 @@ Both modes produce a list of `{"tag": {"name": label}, "videos": [...]}` dicts c
   user-visible change) and pinned by `test_truncates_rather_than_rounding`; filed in
   `TODO.md`.
 
-**Rediscover shelf collapse/expand**: The shelf (`#rediscover-shelf`) auto-collapses whenever `active_filter_count or current_search` is truthy and auto-expands when both are falsy — clearing filters and search (including via the plain `Reset` link) re-expands it. Note this is a *different* condition than the `Filters N` badge and secondary-panel auto-open, which use `active_filter_count` alone (search excluded — see above); the shelf's own `data-active` expression in `_video_container.html` deliberately widens that to include search, since search narrows the video list just as much as any other filter even though it isn't part of the collapsible panel and shouldn't force that panel open or bump its badge. Since the shelf sits outside `#video-container` and an HTMX filter change only swaps that div, `_video_container.html` carries a hidden OOB sibling, `<div id="rediscover-filter-state" hx-swap-oob="true" data-active="…">`, that rides along on every filter-triggered swap; an inline script in `index.html` reads its `data-active` attribute and toggles `.collapsed` on `#rediscover-shelf`, re-querying the marker by ID on each call rather than caching the element reference (HTMX's OOB swap replaces it outright via `outerHTML`, so a cached reference goes stale after the first swap). The sync runs on page load and on every `htmx:afterSettle`. Clicking the "Rediscover" label still toggles `.collapsed` directly for a temporary peek, but the next filter/sort/search change overrides it back to the filter-driven state — there is no persisted "always collapsed" preference; `localStorage` is not used for this control.
+**Rediscover collapses while a filter or a search is on**, and opens again when they are cleared. A click on its heading
+is a temporary peek: the next change sets it again. Sorting and grouping don't collapse it.
 
 **Other websites are refused**: any website can send a request to a server on localhost, so `refuse_other_websites` in `webapp/callers.py` runs before every request, ahead of opening the database.
 
@@ -505,29 +492,11 @@ Mirror-image behavior for the `exists` state: the popup's `exists` state renders
 
 **Pagination / Load more**: `PAGE_SIZE = 100`. Flat view uses a "Load more" button; grouped view uses Prev/Next links (appending across channel sections is awkward with HTMX).
 
-- **Flat view**: `_video_container.html` renders an `id="video-grid"` div and an `id="load-more"` div containing the button. The button uses `hx-target="#video-grid"` with `hx-swap="beforeend"` and `?append=1` in its URL. The server returns `_load_more.html`, which is the new cards followed by an OOB `<div id="load-more" hx-swap-oob="true">` that replaces the button (empty when no more pages, new button otherwise).
+- **Flat view**: "Load more" adds the next videos and a new button (`_load_more.html`). It sends the ids of the videos already on the page, in a header because there can be thousands. A page number or a count would skip some: archiving takes a card out of the list, and a video opened from "Not opened" stays on the page but no longer belongs to the list.
 - **Grouped view**: standard Prev/Next links that swap the entire `#video-container`.
-**Filter state**: `webapp/video_filters.py` owns the main list's query-string state.
-`VideoListFilters.from_args(request.args)` is a frozen dataclass parsed once per
-request; `unwatched_only`/`unwatched_first` are properties derived from
-`watch_status` (so the two can never disagree), `active_count` is the `Filters N`
-badge, and `db_kwargs()` is the exact argument set both `count_videos` and
-`get_all_videos` accept (8 keys as of the `fetch_status` field, up from 7).
-`WatchStatus` and `GroupBy` are StrEnums holding the query-string values, so no
-route or module spells one of *those* as a literal. `FetchStatusFilter` is the
-exception and always was: `_FETCH_STATUS_CLAUSES` in `webapp/db/videos.py`, the
-`<select>` in `index.html`, and the badge conditional in `_video_card.html` each
-spell the statuses out. Rather than plumb the enum through a SQL-clause table, a
-template and a Jinja conditional, it earns its keep as a single invariant —
-`tests/webapp/test_video_filters.py` asserts
-`set(_FETCH_STATUS_CLAUSES) == {s.value for s in FetchStatusFilter}`, so adding a
-status to one without the other fails the suite. That one assertion replaces four
-"keep in sync with" comments. `index()`
-reads `append` and `page` from `request.args` directly and everything else off the
-dataclass; the grouping transform is `group_videos`. This dropped `index()` from
-~115 lines to ~45 and made the filter parsing unit-testable without an HTTP
-request — the junk-`added_within` and `active_count` cases had no direct tests
-before 2026-09-25.
+
+**Filter state**: `webapp/video_filters.py` owns the filters, their choices (`CHOICES`, each with its label and SQL) and
+the sorts. The panel, the labels, the counts and the queries are all made from these, so a new choice is one line.
 
 - The paginated routes (`/`, `/hidden`, `/channels/archived`) share `webapp/pagination.py`:
   `requested_page(args)` coerces a junk `?page=` to 1, and
@@ -537,7 +506,7 @@ before 2026-09-25.
   so `append=1` never accumulates. Each route had its own copy of this block until
   2026-09-25, and `/hidden`'s copy stripped only `page` — its Prev/Next links carried
   `append=1` and fetched a bare fragment.
-- `/channels/archived` clamps the page before querying; `/` and `/hidden` query with the raw page
+- `/channels/archived` clamps the page before querying; `/` (grouped) and `/hidden` query with the raw page
   and clamp only for display, so an out-of-range page there renders an empty list labeled page 1.
   `/channels` has no pages: see "The Channels page".
 - Filter changes still reset to page 1 (page is not a form field).
@@ -551,8 +520,9 @@ A card can be dragged from anywhere on it, picture included, with the browser's 
 | File | Purpose |
 |---|---|
 | `base.html` | Shared layout, nav (includes video/channel count; shows an "Archived" link when anything is) |
-| `index.html` | Filter toolbar + Rediscover shelf + `{% include %}` of `_video_container.html` |
-| `_video_container.html` | Swapped by HTMX; defines `#video-container` and renders flat grid or grouped sections, plus the `#rediscover-filter-state` OOB marker |
+| `index.html` | The library and Favorites: search, filter panel, Rediscover, and the list |
+| `_video_container.html` | The list, flat or grouped; what a filter change replaces |
+| `_filter_line.html` | The count, the labels of what's on, and `#filter-state` |
 | `_video_card.html` | Every video's card; see "Video cards" |
 | `hidden.html` | Archived videos: Restore and Delete permanently |
 | `channels.html`, `channels-archived.html` | The Channels page and its archive; `_channel_card.html` is every channel's card |
@@ -659,10 +629,10 @@ the first seed skips straight to starting the server). `demo.db` is explicitly g
 | Scenario | Handling |
 |---|---|
 | DB file not found at startup | `sys.exit(1)` with message to stderr |
-| Invalid sort column, duration, date range or availability | `ValueError` from the DB layer; 400 |
+| A sort or filter choice that doesn't exist | 400 |
 | Unknown video or channel | 404, before anything is written |
 | Page number that isn't a number, or is absurdly large | Treated as 1, or an empty list; never a 500 |
 | Tag action that can't be done | `TagActionError`; 409 with a message for the user |
 | AI unavailable or its answer unusable | `LLMError`; 502 with fixed wording |
 | Video with no thumbnail | A placeholder |
-| Nothing to list | "No videos found." |
+| Nothing to list | A sentence saying why, with "Clear all" when filters are the reason |

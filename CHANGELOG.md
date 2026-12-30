@@ -6,6 +6,22 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate �
 
 ## 2026-12-29
 
+### feat: filters that say what they do
+
+Third step of the new look. Filters open in a panel, with names, and each choice shows how many videos it would leave.
+The ones that are on stay visible as labels you can remove. Sort is one list in words, with Group beside it.
+
+- Pro: the count, the labels and the number on the button are always up to date. They used to wait for a reload.
+- Pro: the browser's Back button brings back the filters that made the list, not only the list.
+- Pro: "Load more" no longer skips videos after you archive some or open some.
+- Pro: titles sort without regard to capitals, and videos with no date come last instead of first.
+- Con: Back reloads the page, so videos added with "Load more" have to be loaded again.
+- Con: counting every choice takes time. A search for a common word took 0.28 seconds on 2,920 videos.
+- Changed: Favorites is a page in the left menu, not a checkbox. "Unwatched first" is a sort, "Not opened first".
+- Changed: sorting and grouping no longer collapse Rediscover; filters and search still do.
+- Changed: old bookmarked addresses still open the library, but their sort and "unwatched" parts are ignored.
+- Removed: sorting by the fewest views or fewest times opened. "Not opened first" covers the useful half.
+
 ### feat: one menu for every video action, with Undo
 
 Second step of the new look. The icons over the pictures are gone. Each card has a ••• menu, which a right-click

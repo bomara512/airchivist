@@ -18,6 +18,7 @@ from webapp.db import (
     reorder_watch_later,
     set_favorite,
 )
+from webapp.video_filters import VideoListFilters
 
 A, B, C, D, E = (f"aaaaaaaaaa{n}" for n in range(1, 6))
 
@@ -138,8 +139,8 @@ def test_both_lists_say_what_is_a_favorite(conn):
 def test_not_opened_means_never_opened(conn):
     """An old version let videos be marked watched by hand. That no longer counts."""
     conn.execute("UPDATE videos SET is_watched = personal_view_count = 0")
-    assert {r["video_id"] for r in get_all_videos(conn, unwatched_only=True)} == {A, D}
-    first = get_all_videos(conn, unwatched_first=True)
+    assert {r["video_id"] for r in get_all_videos(conn, VideoListFilters(opened="no"))} == {A, D}
+    first = get_all_videos(conn, VideoListFilters(sort="not-opened"))
     assert [r["video_id"] for r in first] == [D, A, C, B]
     generate_rediscover_shelf(conn)
     assert json.loads(conn.execute("SELECT pool FROM rediscover_shelf").fetchone()[0])[:2] == [A, D]

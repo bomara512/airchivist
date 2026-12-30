@@ -47,6 +47,7 @@ from webapp.db import (
     upsert_channel,
 )
 from webapp.timeutil import as_utc
+from webapp.video_filters import VideoListFilters
 
 
 class TestGetAllVideos:
@@ -59,29 +60,14 @@ class TestGetAllVideos:
         dates = [r["date_added"] for r in rows]
         assert dates == sorted(dates, reverse=True)
 
-    def test_sort_by_personal_view_count_asc(self, db_conn):
-        rows = get_all_videos(db_conn, sort_by="personal_view_count", sort_dir="asc")
-        counts = [r["personal_view_count"] for r in rows]
-        assert counts == sorted(counts)
-
-    def test_sort_by_yt_view_count_desc(self, db_conn):
-        rows = get_all_videos(db_conn, sort_by="yt_view_count", sort_dir="desc")
-        counts = [r["yt_view_count"] for r in rows]
-        assert counts == sorted(counts, reverse=True)
-
-    def test_sort_by_title_asc(self, db_conn):
-        rows = get_all_videos(db_conn, sort_by="title", sort_dir="asc")
-        titles = [r["title"] for r in rows]
-        assert titles == sorted(titles)
-
     def test_filters_by_channel(self, db_conn):
-        rows = get_all_videos(db_conn, channel="GuitarChannel")
+        rows = get_all_videos(db_conn, VideoListFilters(channel="GuitarChannel"))
         assert all(r["channel_name"] == "GuitarChannel" for r in rows)
         assert len(rows) == 2
 
     def test_filters_by_tag(self, db_conn):
         create_canonical_tag(db_conn, "guitar")
-        rows = get_all_videos(db_conn, tag="guitar")
+        rows = get_all_videos(db_conn, VideoListFilters(tag="guitar"))
         assert len(rows) == 2
         titles = {r["title"] for r in rows}
         assert "Guitar Lesson 1" in titles
@@ -89,17 +75,17 @@ class TestGetAllVideos:
 
     def test_filters_by_search_term_in_title(self, db_conn):
         # "Tutorial" appears only in "Pad Thai Tutorial"'s title
-        rows = get_all_videos(db_conn, search="Tutorial")
+        rows = get_all_videos(db_conn, VideoListFilters(search="Tutorial"))
         assert len(rows) == 1
         assert rows[0]["title"] == "Pad Thai Tutorial"
 
     def test_filters_by_search_term_in_description(self, db_conn):
-        rows = get_all_videos(db_conn, search="shrimp")
+        rows = get_all_videos(db_conn, VideoListFilters(search="shrimp"))
         assert len(rows) == 1
         assert rows[0]["title"] == "Thai Food Recipe"
 
     def test_filters_by_tag_name(self, db_conn):
-        rows = get_all_videos(db_conn, search="thai food")
+        rows = get_all_videos(db_conn, VideoListFilters(search="thai food"))
         titles = {r["title"] for r in rows}
         assert "Thai Food Recipe" in titles
         assert "Pad Thai Tutorial" in titles
@@ -108,39 +94,19 @@ class TestGetAllVideos:
         # "lesson" appears in "Guitar Lesson 1"'s title and in the guitar tag's former
         # keywords. Now that tag_keywords is gone, only the title match remains —
         # "Advanced Chords" is tagged guitar but says nothing about lessons.
-        titles = {r["title"] for r in get_all_videos(db_conn, search="lesson")}
+        titles = {r["title"] for r in get_all_videos(db_conn, VideoListFilters(search="lesson"))}
         assert "Guitar Lesson 1" in titles
         assert "Advanced Chords" not in titles
 
     def test_search_matches_word_prefix(self, db_conn):
         # "Advanc" is a prefix of "Advanced" — should match
-        rows = get_all_videos(db_conn, search="Advanc")
+        rows = get_all_videos(db_conn, VideoListFilters(search="Advanc"))
         assert len(rows) > 0
 
     def test_search_does_not_match_mid_word(self, db_conn):
         # "uitar" appears inside "guitar" but not at a word start — should not match
-        rows = get_all_videos(db_conn, search="uitar")
+        rows = get_all_videos(db_conn, VideoListFilters(search="uitar"))
         assert len(rows) == 0
-
-    def test_unwatched_first_groups_unwatched_before_watched(self, db_conn):
-        rows = get_all_videos(db_conn, unwatched_first=True)
-        watched_flags = [r["personal_view_count"] > 0 for r in rows]
-        assert watched_flags == sorted(watched_flags)
-
-    def test_unwatched_first_keeps_chosen_sort_as_secondary_key(self, db_conn):
-        rows = get_all_videos(db_conn, unwatched_first=True)
-        ids = [r["video_id"] for r in rows]
-        # aaaaaaaaaa1 and aaaaaaaaaa4 are unwatched; aaaaaaaaaa2 and aaaaaaaaaa3
-        # are watched. Default sort is date_added desc, applied within each group.
-        assert ids == ["aaaaaaaaaa4", "aaaaaaaaaa1", "aaaaaaaaaa3", "aaaaaaaaaa2"]
-
-    def test_invalid_sort_by_raises(self, db_conn):
-        with pytest.raises(ValueError):
-            get_all_videos(db_conn, sort_by="DROP TABLE videos")
-
-    def test_invalid_sort_dir_raises(self, db_conn):
-        with pytest.raises(ValueError):
-            get_all_videos(db_conn, sort_dir="sideways")
 
     def test_each_row_includes_canonical_tags_only(self, db_conn):
         # promote "guitar" to canonical; non-canonical tags should not appear
@@ -163,22 +129,6 @@ class TestGetAllVideos:
         row = next(r for r in rows if r["video_id"] == "notagvid")
         assert row["tags"] == ""
 
-    def test_pagination_limits_results(self, db_conn):
-        rows = get_all_videos(db_conn, page=1, page_size=2)
-        assert len(rows) == 2
-
-    def test_pagination_second_page(self, db_conn):
-        page1 = get_all_videos(db_conn, page=1, page_size=2)
-        page2 = get_all_videos(db_conn, page=2, page_size=2)
-        ids1 = {r["video_id"] for r in page1}
-        ids2 = {r["video_id"] for r in page2}
-        assert ids1.isdisjoint(ids2)
-
-    def test_pagination_last_page_may_have_fewer(self, db_conn):
-        # 4 ok-status videos, page_size=3 → page 2 has 1
-        rows = get_all_videos(db_conn, page=2, page_size=3)
-        assert len(rows) == 1
-
     def test_video_with_no_tags_gets_empty_string_not_none(self, db_conn):
         # aaaaaaaaaa4 has no canonical tags, so GROUP_CONCAT yields SQL NULL.
         # Templates call .split(",") on this, so it must be "" and never None.
@@ -199,10 +149,10 @@ class TestCountVideos:
         assert count_videos(db_conn) == 4  # aaaaaaaaaa5 excluded (fetch_status='error')
 
     def test_filters_by_channel(self, db_conn):
-        assert count_videos(db_conn, channel="GuitarChannel") == 2
+        assert count_videos(db_conn, VideoListFilters(channel="GuitarChannel")) == 2
 
     def test_filters_by_search(self, db_conn):
-        assert count_videos(db_conn, search="shrimp") == 1
+        assert count_videos(db_conn, VideoListFilters(search="shrimp")) == 1
 
 
 class TestFetchStatusFilter:
@@ -225,46 +175,33 @@ class TestFetchStatusFilter:
     def test_filtering_to_deleted_overrides_the_base_ok_clause(self, db_conn):
         # The clause the base WHERE hardcodes is exactly the one this must replace.
         self._seed_dead(db_conn)
-        titles = {r["title"] for r in get_all_videos(db_conn, fetch_status="deleted")}
+        titles = {r["title"] for r in get_all_videos(db_conn, VideoListFilters(fetch_status="deleted"))}
         assert titles == {"Deleted Video"}
 
     def test_filtering_to_private(self, db_conn):
         self._seed_dead(db_conn)
-        titles = {r["title"] for r in get_all_videos(db_conn, fetch_status="private")}
+        titles = {r["title"] for r in get_all_videos(db_conn, VideoListFilters(fetch_status="private"))}
         assert titles == {"Private Video"}
-
-    def test_filtering_to_ok_matches_the_default(self, db_conn):
-        """Review Focus #4: an explicit ?fetch_status=ok must not double-add the
-        clause or return nothing."""
-        self._seed_dead(db_conn)
-        explicit = {r["video_id"] for r in get_all_videos(db_conn, fetch_status="ok")}
-        default = {r["video_id"] for r in get_all_videos(db_conn)}
-        assert explicit == default
-        assert explicit
 
     def test_dead_filter_matches_every_non_ok_status(self, db_conn):
         self._seed_dead(db_conn)
-        titles = {r["title"] for r in get_all_videos(db_conn, fetch_status="dead")}
+        titles = {r["title"] for r in get_all_videos(db_conn, VideoListFilters(fetch_status="dead"))}
         # The db_conn fixture already seeds a fifth video (aaaaaaaaaa5, "Random
         # Video") with fetch_status='error' — "dead" correctly matches it too.
         assert titles == {"Deleted Video", "Private Video", "Error Video", "Random Video"}
 
-    def test_an_unrecognized_status_raises_value_error(self, db_conn):
-        with pytest.raises(ValueError, match="fetch_status"):
-            get_all_videos(db_conn, fetch_status="bogus")
-
     def test_count_videos_honors_the_filter(self, db_conn):
         self._seed_dead(db_conn)
-        assert count_videos(db_conn, fetch_status="deleted") == 1
+        assert count_videos(db_conn, VideoListFilters(fetch_status="deleted")) == 1
         # 3 seeded here + the fixture's own pre-existing error-status video.
-        assert count_videos(db_conn, fetch_status="dead") == 4
+        assert count_videos(db_conn, VideoListFilters(fetch_status="dead")) == 4
 
     def test_the_filter_still_excludes_hidden_videos(self, db_conn):
         """Archived is a separate axis: the Archived page owns hidden videos."""
         self._seed_dead(db_conn)
         db_conn.execute("UPDATE videos SET is_hidden = 1 WHERE video_id = 'dead0000001'")
         db_conn.commit()
-        assert count_videos(db_conn, fetch_status="deleted") == 0
+        assert count_videos(db_conn, VideoListFilters(fetch_status="deleted")) == 0
 
 
 class TestVideoFilterQuickWins:
@@ -282,53 +219,36 @@ class TestVideoFilterQuickWins:
         )
         db_conn.commit()
 
-    def test_unwatched_only_returns_only_zero_view_count(self, db_conn):
-        rows = get_all_videos(db_conn, unwatched_only=True)
-        assert rows, "expected some unwatched rows in the base seed"
-        assert all(r["personal_view_count"] == 0 for r in rows)
-
     def test_duration_short_bucket(self, db_conn):
         self._seed_extra(db_conn)
-        ids = [r["video_id"] for r in get_all_videos(db_conn, duration="short")]
+        ids = [r["video_id"] for r in get_all_videos(db_conn, VideoListFilters(duration="short"))]
         assert "durshort001" in ids
         assert "durmed00001" not in ids and "durlong0001" not in ids
         assert "durnull0001" not in ids  # NULL duration excluded from every bucket
 
     def test_duration_medium_bucket(self, db_conn):
         self._seed_extra(db_conn)
-        ids = [r["video_id"] for r in get_all_videos(db_conn, duration="medium")]
+        ids = [r["video_id"] for r in get_all_videos(db_conn, VideoListFilters(duration="medium"))]
         assert ids and "durmed00001" in ids
         assert "durshort001" not in ids and "durlong0001" not in ids
 
     def test_duration_long_bucket(self, db_conn):
         self._seed_extra(db_conn)
-        ids = [r["video_id"] for r in get_all_videos(db_conn, duration="long")]
+        ids = [r["video_id"] for r in get_all_videos(db_conn, VideoListFilters(duration="long"))]
         assert "durlong0001" in ids
         assert "durshort001" not in ids and "durmed00001" not in ids
 
     def test_added_within_window(self, db_conn):
         self._seed_extra(db_conn)
-        ids = [r["video_id"] for r in get_all_videos(db_conn, added_within=7)]
+        ids = [r["video_id"] for r in get_all_videos(db_conn, VideoListFilters(added_within="7"))]
         assert "durshort001" in ids   # -2 days
         assert "durmed00001" not in ids  # -20 days
         assert "durlong0001" not in ids  # -200 days
 
-    def test_invalid_duration_raises(self, db_conn):
-        with pytest.raises(ValueError):
-            get_all_videos(db_conn, duration="epic")
-
-    def test_invalid_added_within_raises(self, db_conn):
-        with pytest.raises(ValueError):
-            get_all_videos(db_conn, added_within=5)
-
     def test_count_videos_matches_filtered_rows(self, db_conn):
         self._seed_extra(db_conn)
-        rows = get_all_videos(db_conn, duration="short")
-        assert count_videos(db_conn, duration="short") == len(rows)
-
-    def test_count_videos_invalid_duration_raises(self, db_conn):
-        with pytest.raises(ValueError):
-            count_videos(db_conn, duration="epic")
+        rows = get_all_videos(db_conn, VideoListFilters(duration="short"))
+        assert count_videos(db_conn, VideoListFilters(duration="short")) == len(rows)
 
 
 class TestGetVideoById:
@@ -1237,13 +1157,13 @@ class TestKeptChannels:
         card = get_channels_page(db_conn, search="New")[0]
         assert card["video_count"] == 3
         for name in (card["videos_channel_name"], "Old Name", "New Name"):
-            assert {v["video_id"] for v in get_all_videos(db_conn, channel=name)} == {"v1", "v2", "v3"}
-            assert count_videos(db_conn, channel=name) == 3
+            assert {v["video_id"] for v in get_all_videos(db_conn, VideoListFilters(channel=name))} == {"v1", "v2", "v3"}
+            assert count_videos(db_conn, VideoListFilters(channel=name)) == 3
 
     def test_a_name_still_finds_videos_with_no_channel_id(self, db_conn):
         for video_id, channel_id, name in (("v1", None, "A"), ("v2", "", "A"), ("v3", "", "B"), ("v4", None, "B")):
             _save_video(db_conn, video_id, channel_id, channel_name=name)
-        assert {v["video_id"] for v in get_all_videos(db_conn, channel="A")} == {"v1", "v2"}
+        assert {v["video_id"] for v in get_all_videos(db_conn, VideoListFilters(channel="A"))} == {"v1", "v2"}
 
     def test_page_size_none_returns_everything(self, db_conn):
         _keep(db_conn, *(f"UC{i}" for i in range(5)))
@@ -1337,7 +1257,7 @@ class TestTagsAreComputedEverywhere:
         )
 
     def _ids(self, conn, **filters):
-        return {v["video_id"] for v in get_all_videos(conn, **filters)}
+        return {v["video_id"] for v in get_all_videos(conn, VideoListFilters(**filters))}
 
     def test_the_card_shows_it(self, db_conn, strings):
         by_id = {v["video_id"]: v["tags"] for v in get_all_videos(db_conn)}
@@ -1346,7 +1266,7 @@ class TestTagsAreComputedEverywhere:
 
     def test_the_filter_finds_it(self, db_conn, strings):
         assert self._ids(db_conn, tag="strings") == {"aaaaaaaaaa1", "aaaaaaaaaa3"}
-        assert count_videos(db_conn, tag="strings") == 2
+        assert count_videos(db_conn, VideoListFilters(tag="strings")) == 2
 
     def test_search_finds_it_by_tag_and_by_youtube_tag(self, db_conn, strings):
         db_conn.execute("UPDATE videos SET title = 'x', description = 'x'")
@@ -1437,7 +1357,7 @@ class TestIncludesApplyImmediately:
         cuisine = create_canonical_tag(db_conn, "cuisine")
 
         def videos():
-            return {v["video_id"] for v in get_all_videos(db_conn, tag="cuisine")}
+            return {v["video_id"] for v in get_all_videos(db_conn, VideoListFilters(tag="cuisine"))}
 
         alias = add_alias(db_conn, cuisine, "thai food")
         assert videos() == {"aaaaaaaaaa2", "aaaaaaaaaa4"}

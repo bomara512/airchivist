@@ -2,7 +2,7 @@
 {% block title %}Channels — Airchivist{% endblock %}
 {% block heading %}Channels{% endblock %}
 {% block content %}
-<form id="channel-filter-form"
+<form id="channel-filter-form" autocomplete="off"
       hx-get="{{ url_for('main.channels') }}"
       hx-target="#channel-container"
       hx-push-url="true"

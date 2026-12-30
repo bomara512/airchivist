@@ -3,8 +3,8 @@ import sqlite3
 import pytest
 
 from crawler.datastore import _SCHEMA as _CRAWLER_SCHEMA
-from webapp.app import _regexp, create_app
-from webapp.db import init_webapp_tables
+from webapp.app import create_app
+from webapp.db import init_webapp_tables, prepare_connection
 
 SEED_SQL = """
 INSERT INTO videos (video_id, url, title, description, channel_name, yt_view_count,
@@ -46,9 +46,7 @@ def db_conn(tmp_path):
     db_path = str(tmp_path / "test.db")
     _setup_db(db_path)
     conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    conn.create_function("regexp", 2, _regexp)
-    conn.execute("PRAGMA foreign_keys = ON")
+    prepare_connection(conn)
     conn.executescript(SEED_SQL)
     yield conn
     conn.close()
