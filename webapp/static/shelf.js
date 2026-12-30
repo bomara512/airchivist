@@ -5,7 +5,7 @@
  * Returns it: `redraw` after its cards change, `stop` before replacing it, and start the
  * replacement with its `state()`. */
 function startShelf(element, { searching = 'searching' in element.dataset, first = 0, peek = false } = {}) {
-  const MOST = 6, NARROWEST = 250, GAP = 20;  // as .video-grid, so that the cards line up
+  const MOST = 6, NARROWEST = 250, GAP = 20;  // as .card-grid, so that the cards line up
   const listening = new AbortController();
   const on = (el, type, fn) => el.addEventListener(type, fn, { signal: listening.signal });
   const find = name => element.querySelector(`.shelf-${name}`);

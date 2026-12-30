@@ -4,7 +4,7 @@
   {% for grp in groups %}
   <section class="group">
     <h2>{{ grp.tag.name }}</h2>
-    <div class="video-grid">
+    <div class="card-grid">
       {% for video in grp.videos %}
       {% include "_video_card.html" %}
       {% endfor %}
@@ -29,7 +29,7 @@
   {% endif %}
 
 {% else %}
-  <div id="video-grid" class="video-grid">
+  <div id="video-grid" class="card-grid">
     {% for video in videos %}
     {% include "_video_card.html" %}
     {% endfor %}

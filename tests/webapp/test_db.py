@@ -293,6 +293,7 @@ class TestGetCounts:
         archive_channel(db_conn, "UCb")
         assert get_counts(db_conn) == {
             "videos": 3, "favorites": 1, "watch_later": 1, "channels": 1, "tags": 1, "archived": 2,
+            "archived_videos": 1, "archived_channels": 1,
         }
 
 

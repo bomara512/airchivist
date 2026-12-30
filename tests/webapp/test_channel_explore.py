@@ -7,6 +7,7 @@ from webapp.db import (
     archive_channel,
     channel_explore,
     get_explore,
+    put_channel_back,
     record_channel_opened,
     refresh_explore,
     refresh_rediscover_shelf,
@@ -230,6 +231,19 @@ def test_skipping_brings_another_and_waits_its_turn(db_conn, keep):
 def test_skipping_a_channel_not_showing_changes_nothing(db_conn, keep):
     keep(*names(8))
     first = showing(db_conn)
-    skip_explore(db_conn, next(i for i in names(8) if i not in first))
+    assert skip_explore(db_conn, next(i for i in names(8) if i not in first)) == {}
     assert showing(db_conn) == first
     assert db_conn.execute("SELECT COUNT(date_last_explored) FROM channels").fetchone()[0] == 0
+
+
+def test_not_now_can_be_undone(db_conn, keep):
+    keep(*names(10))
+    before = showing(db_conn)
+    was = skip_explore(db_conn, before[2])
+    replaced = showing(db_conn)
+    newcomer = (set(replaced) - set(before)).pop()
+    put_channel_back(db_conn, before[2], was)
+    assert showing(db_conn) == before
+    dates = "SELECT explore_since, date_last_explored FROM channels WHERE channel_id = ?"
+    assert tuple(db_conn.execute(dates, (newcomer,)).fetchone()) == (None, None)
+    assert db_conn.execute(dates, (before[2],)).fetchone()["date_last_explored"] is None

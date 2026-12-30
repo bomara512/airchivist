@@ -1,4 +1,5 @@
 from collections.abc import Collection
+from datetime import datetime
 from typing import Any
 
 from flask import Blueprint, abort, g, jsonify, redirect, render_template, request, url_for
@@ -86,20 +87,19 @@ def _more_videos(filters: VideoListFilters, shown: Collection[str] = ()) -> dict
                 more_url=url_for("main.index", **kept, append=1) if len(videos) > PAGE_SIZE else None)
 
 
-_CHANNEL_SORT_PRESETS = {
-    "video_count": ("video_count", "desc"),
-    "subscriber_count": ("subscriber_count", "desc"),
-    "channel_name": ("channel_name", "asc"),
-    "date_added": ("date_added", "desc"),
+_CHANNEL_SORTS = {  # the direction, and what the page calls it
+    "video_count": ("desc", "Most saved videos"),
+    "subscriber_count": ("desc", "Most subscribers"),
+    "channel_name": ("asc", "Name, A to Z"),
+    "date_added": ("desc", "Newest saved"),
 }
 
 
 @bp.route("/channels")
 def channels():
     sort = request.args.get("sort", "video_count")
-    if sort not in _CHANNEL_SORT_PRESETS:
+    if sort not in _CHANNEL_SORTS:
         abort(400)
-    sort_by, sort_dir = _CHANNEL_SORT_PRESETS[sort]
     search = request.args.get("search") or None
     has_videos = request.args.get("has_videos") == "1"
     favorites = request.args.get("favorites") == "1"
@@ -112,27 +112,28 @@ def channels():
     total = _db.count_channels(g.db, **filters)
     offset = min(max(request.args.get("offset", 0, type=int), 0), total)
     template_vars = dict(
-        channels=_db.get_channels_page(g.db, sort_by=sort_by, sort_dir=sort_dir, **filters,
+        channels=_db.get_channels_page(g.db, sort_by=sort, sort_dir=_CHANNEL_SORTS[sort][0], **filters,
                                        offset=offset, page_size=PAGE_SIZE),
         more_url=url_for("main.channels", sort=sort, search=search, has_videos=int(has_videos) or None,
                          favorites=int(favorites) or None, append=1)
         if offset + PAGE_SIZE < total else None,
         current_sort=sort,
+        sorts={name: label for name, (_, label) in _CHANNEL_SORTS.items()},
         current_search=search,
         has_videos=has_videos,
         favorites_only=favorites,
         is_search=is_search,
+        is_fragment=is_fragment,
+        place="favorites" if favorites else "list",
     )
     if is_fragment and request.args.get("append") == "1":
         return render_template("_channels_load_more.html", **template_vars)
 
     template_vars["channel_count"] = total
-    template_vars["archived_count"] = _db.count_channels(g.db, archived=True)
     template_vars["explore"] = _db.get_explore(g.db, new_visit=not is_fragment)
     if is_fragment and request.args.get("part") == "top":
-        return render_template("_channels_top.html", **template_vars)
-    return render_template("_channels_container.html" if is_fragment else "channels.html",
-                           is_fragment=is_fragment, **template_vars)
+        return render_template("_channels_above.html", **template_vars)
+    return render_template("_channels_container.html" if is_fragment else "channels.html", **template_vars)
 
 
 @bp.route("/channels/explore/refresh", methods=["POST"])
@@ -143,7 +144,28 @@ def channels_explore_refresh():
 
 @bp.route("/channels/<channel_id>/explore/remove", methods=["POST"])
 def channel_skip_explore(channel_id):
-    _db.skip_explore(g.db, channel_id)
+    if _db.get_channel(g.db, channel_id) is None:
+        abort(404)
+    return jsonify(was=_db.skip_explore(g.db, channel_id))
+
+
+def _is_date(value) -> bool:
+    try:
+        return value is None or bool(datetime.fromisoformat(value))
+    except (TypeError, ValueError):
+        return False
+
+
+@bp.route("/channels/<channel_id>/put-back", methods=["POST"])
+def channel_put_back(channel_id):
+    data = request.get_json(silent=True)
+    was = data.get("was") if isinstance(data, dict) else None
+    if (not isinstance(was, dict) or set(was) not in ({"date_hidden"}, {"explore_since", "date_last_explored"})
+            or not all(map(_is_date, was.values()))):
+        abort(400)
+    if _db.get_channel(g.db, channel_id) is None:
+        abort(404)
+    _db.put_channel_back(g.db, channel_id, was)
     return "", 204
 
 

@@ -93,6 +93,7 @@ _CHANNEL_SORT_COLUMNS = {
 CARD_SELECT = """
     SELECT c.channel_id, c.channel_name, c.channel_url, c.description, c.subscriber_count,
            c.thumbnail_url, c.date_added, c.is_favorite, c.date_last_opened, c.explore_since,
+           c.date_hidden,
            COUNT(v.id) AS video_count, MAX(v.channel_name) AS videos_channel_name
       FROM channels c
       LEFT JOIN videos v ON v.channel_id = c.channel_id AND v.is_hidden = 0 AND v.fetch_status = 'ok'
@@ -150,6 +151,17 @@ def archive_channel(conn: sqlite3.Connection, channel_id: str) -> None:
 
 def restore_channel(conn: sqlite3.Connection, channel_id: str) -> None:
     conn.execute("UPDATE channels SET is_hidden = 0, date_hidden = NULL WHERE channel_id = ?", (channel_id,))
+    conn.commit()
+
+
+def put_channel_back(conn: sqlite3.Connection, channel_id: str, was: dict) -> None:
+    """Undo "not now" (`was` is what `skip_explore` returned) or a restore (`{"date_hidden": …}`)."""
+    if "date_hidden" in was:
+        conn.execute("UPDATE channels SET is_hidden = 1, date_hidden = ? WHERE channel_id = ?",
+                     (was["date_hidden"], channel_id))
+    else:
+        conn.execute("UPDATE channels SET explore_since = ?, date_last_explored = ? WHERE channel_id = ?",
+                     (was["explore_since"], was["date_last_explored"], channel_id))
     conn.commit()
 
 

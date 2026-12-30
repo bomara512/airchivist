@@ -16,6 +16,7 @@ from webapp.db.channels import (
     get_bookmarked_channel,
     get_channel,
     get_channels_page,
+    put_channel_back,
     record_channel_opened,
     restore_channel,
     set_channel_favorite,
@@ -103,7 +104,7 @@ __all__ = [
     # channels
     "get_channel", "upsert_channel", "update_channel_from_video", "get_bookmarked_channel",
     "get_channels_page", "count_channels", "set_channel_favorite", "archive_channel",
-    "restore_channel", "delete_channel", "record_channel_opened", "get_explore", "refresh_explore", "skip_explore",
+    "put_channel_back", "restore_channel", "delete_channel", "record_channel_opened", "get_explore", "refresh_explore", "skip_explore",
     # videos
     "prepare_connection", "count_choices", "add_to_watch_later", "add_video",
     "count_hidden_videos", "count_videos", "delete_video", "generate_rediscover_shelf",

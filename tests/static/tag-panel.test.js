@@ -5,7 +5,7 @@ const { closeMenu } = require('../../webapp/static/menu.js');
 const tick = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 const $ = s => document.querySelector(s);
 const pills = (...names) => `<div class="video-tags">${names.map(n => `<a class="tag-pill">${n}</a>`).join('')}<button data-act="tags"></button></div>`;
-const card = `<article class="video-card" data-video-id="v1" data-title="My <i>video</i>" data-place="list">
+const card = `<article class="card video-card" data-video-id="v1" data-title="My <i>video</i>" data-place="list">
   <button data-act="menu"></button>${pills('music')}</article>`;
 let cards, calls, replies;
 const type = async value => {

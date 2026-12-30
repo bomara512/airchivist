@@ -41,7 +41,7 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 | `webapp/timeutil.py` | `as_utc()`, shared by `filters.py` and the DB layer |
 | `webapp/db/` | Every SQL statement, by domain (below) |
 | `webapp/templates/` | One template per page; names starting with `_` are partials |
-| `webapp/static/` | `style.css`; `tags.js` (tag page), `video-cards.js` with `menu.js`, `tag-panel.js` and `notice.js` (video cards), `tag-shared.js` (used by both), `filters.js` (the library's form), `channels.js`, `shelf.js` (Rediscover and Explore), `rediscover.js`; `htmx.min.js`, vendored so nothing loads from a CDN |
+| `webapp/static/` | `style.css`; `tags.js` (tag page), `cards.js`, `menu.js` and `notice.js` (what video and channel cards share), `video-cards.js` with `tag-panel.js`, `channels.js`, `tag-shared.js` (used by both), `filters.js` (the library's form), `channels.js`, `shelf.js` (Rediscover and Explore), `rediscover.js`; `htmx.min.js`, vendored so nothing loads from a CDN |
 
 ---
 
@@ -168,8 +168,9 @@ again if it is still in the bookmarks: remembering deletions was left out becaus
 ### The Channels page
 
 `GET /channels` shows Explore, then every channel that isn't archived, favorites and the ones showing in
-Explore included. Search, "Has saved videos" and "Favorites" narrow the list; while any is on, Explore is
-collapsed, as Rediscover is, and a click on its name opens it.
+Explore included. Search and two buttons, "Favorites" and "Has saved videos", narrow the list; while any is on, Explore is
+collapsed, as Rediscover is, and a click on its name opens it. The buttons' `aria-pressed` is the only record of
+them being on, and `channels.js` adds them to the request.
 
 - `get_channels_page(conn, *, sort_by, sort_dir, search=None, has_videos=False, favorites_only=False, archived=False, offset=0, page_size=100)`
   and `count_channels` share `_channel_filters`. `video_count` counts what the library would list
@@ -178,19 +179,23 @@ collapsed, as Rediscover is, and a click on its name opens it.
   with that name plus all others from the same channel, because a renamed channel has both names on its
   videos until a refresh reaches them. Two channels sharing one name still share that list.
 - **Load more pages by offset**, the number of cards already in the list, not by page number.
-  Archiving takes cards out, and page 2 would then skip as many channels. With the Favorites filter on, it
-  counts the cards that still are favorites, since one unfavorited keeps its card until the list reloads.
+  Archiving takes cards out, and page 2 would then skip as many channels. So does unfavoriting in the Favorites list.
 - A name or picture links to `GET /channels/<id>/visit`, which records the date and redirects to YouTube.
-- Every section uses one card, `_channel_card.html`, laid out like a video card: the picture with
-  `.thumb-btn` icons over it (★ favorite, the same `.favorite-btn` as a video's, and ⊘ archive). The Archived page has Restore and Delete buttons instead,
-  as archived videos do. Channels have no wide picture, so the round one sits on a blurred copy of itself.
-  Stored picture addresses ask for the original size, often several hundred KB; `card_picture` asks for 300 px.
-- `webapp/static/channels.js` runs the buttons. It sends requests one at a time, then reloads only
-  `#channel-top` (`?part=top`), so the list keeps its loaded pages and scroll position. A favorite's card
-  stays put, with no message, as a video's does. An archived card is taken out, leaving a placeholder for
-  Undo. Favoriting on the Explore shelf also offers Undo, because that card leaves.
-- `GET /channels/archived` lists archived channels, with Restore and Delete permanently. The
-  confirmation is the shared dialog in `base.html`, opened with `window.confirmDelete({title, text, onConfirm})`.
+- `_channel_card.html` is every channel's card, laid out and behaving like a video's (see "Video cards"): the same
+  ••• menu, messages and Undo. `place` is `list`, `favorites`, `explore` or `archived`. It says when the channel was
+  saved, then its saved videos and subscribers, then two lines of description. A channel has no wide picture, so the
+  round one sits on a blurred copy of itself. Stored picture addresses ask for the original size, often several
+  hundred KB; `card_picture` asks for 300 px.
+- After a change, `channels.js` asks for only what is above the list (`?part=top`: the count and `#channel-top`), so
+  the list keeps its loaded pages and scroll position. It is one request in turn with the others. If the keyboard was
+  on an Explore card, it stays there, or goes to the card now in that place.
+- Unlike a video on Rediscover, a favorited channel leaves Explore, which is for channels the user hasn't dealt with.
+- `POST /channels/<id>/put-back` undoes "Not now" and a restore: `{"was": …}` holds the dates to set again, so the
+  channel returns to its place in Explore, or keeps the day it was archived. Undoing an archive or a favorite is
+  the opposite request.
+
+**Archived** is two pages, `/hidden` and `/channels/archived`, joined by `_archived_tabs.html`. Each card has Restore,
+and "Delete permanently" in its menu, which asks first and can't be undone.
 
 HTML responses send `Vary: HX-Request`, because htmx fetches fragments from pages' own addresses and Back
 could otherwise show a bare fragment from the browser's cache.
@@ -198,9 +203,9 @@ could otherwise show a bare fragment from the browser's cache.
 **Explore** (`webapp/db/channel_explore.py`) puts 20 channels forward and waits.
 - 20 because Rediscover shows that many. It was six until 2026-12-28, chosen for a first design in which every
   card was on the page at once; on a shelf, more take no more room.
-- It is a shelf like Rediscover (see "Shelves"). Its cards have a third icon, ✕ not now. ✕ doesn't
-  archive, because on Rediscover it only takes a video off the shelf. `POST /channels/<id>/explore/remove`
-  sends the channel to the back of the queue; there is no Undo, since nothing is lost.
+- It is a shelf like Rediscover (see "Shelves"). Its cards' menu adds "Not now, show another".
+  `POST /channels/<id>/explore/remove` sends the channel to the back of the queue and returns its dates for Undo. Put
+  back with its old date, it takes its old place, and the newcomer leaves without counting as shown.
 - `reloadTop` replaces the shelf, and restarts it as it was: open or closed, at the same card.
 - Channel pictures carry `referrerpolicy="no-referrer"`: Google answers 429 when asked by a localhost page.
 - Favoriting or archiving one brings the next; an opened one stays, marked, until the next full page
@@ -411,7 +416,7 @@ the forced `tool_choice`, and the "did it actually call the tool" check.
 - **Browsing shows no actions.** The user found icons on or beside the pictures too busy, and didn't need to see what is a favorite while browsing. Everything is in the ••• menu, shown when the card is pointed at or focused, and always on a touch screen. A right-click opens the same menu.
 - **The line of facts** is `card_stats` in `webapp/filters.py`: when the video was saved and whether it was opened, unless the place or the sort makes something else matter ("Queued 3 days ago", "1.2M views").
 - **Every change can be undone** for 6 seconds, longer while the message is pointed at. Changes are sent one at a time, in order. Favorites and Watch Later are marked before the answer comes, so a quick second click asks for the opposite; a failure sets them back.
-- **A card leaves** only a list it no longer belongs to. `takeOut` in `video-cards.js` removes it, moves the keyboard to the next card, and returns how to put it back. If the list was replaced meanwhile, Undo asks for it again. Favoriting removes nothing: until 2026-12-29 it also marked the video watched and took it out of Rediscover or Watch Later.
+- **A card leaves** only a list it no longer belongs to. `takeOut` in `cards.js`, shared with channels, removes it, moves the keyboard to the next card, and returns how to put it back. If the list was replaced meanwhile, Undo asks for it again. Favoriting removes nothing: until 2026-12-29 it also marked the video watched and took it out of Rediscover or Watch Later.
 - The channel's name shows its videos in the library. Its YouTube page is in the menu.
 - The picture repeats the title's link, so the keyboard and screen readers skip it.
 - **Every query that feeds a card must select `is_favorite` and `fetch_status`.** A missing column is silently false in a template, so the menu or the badge would be wrong with no error.
@@ -480,7 +485,7 @@ Both modes produce a list of `{"tag": {"name": label}, "videos": [...]}` dicts c
 - A quick second click finishes the first slide and moves on. Cards out of view are `inert`, so the keyboard and screen
   readers skip them.
 - It shows as many cards as the video grid below has columns, and its panel reaches past the page's column by its own
-  padding, so the two line up. The numbers in `shelf.js` and `.video-grid` must match.
+  padding, so the two line up. The numbers in `shelf.js` and `.card-grid` must match.
 - The heading opens and closes it, remembered in the browser for each shelf. Filtering or searching closes it until
   cleared; opening it meanwhile is a look, and isn't remembered. Sorting and grouping don't close it.
 - New picks come as a whole panel, because the days left change too.

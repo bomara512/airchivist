@@ -9,7 +9,7 @@ A YouTube channel the user chose to keep by bookmarking it. Saving one of its vi
 _Avoid_: Tracked channel, creator
 
 **Favorite**:
-A Channel, or a video, the user has marked with ★ to find again easily. A favorite Channel is never in Explore.
+A Channel, or a video, the user has marked to find again easily. A favorite Channel is never in Explore.
 _Avoid_: Starred
 
 **Explore**:

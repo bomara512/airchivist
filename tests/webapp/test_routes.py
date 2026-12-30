@@ -317,7 +317,7 @@ class TestLeftMenu:
         page = BeautifulSoup(client.get(address).text, "html.parser")
         assert page.html["lang"] == "en"
         assert len(page.find_all("h1")) == 1
-        [link] = page.select('nav [aria-current="page"]')
+        [link] = page.select('.main-menu [aria-current="page"]')
         assert link.find(string=True).strip() == current
         assert page.select_one("a.skip-link")["href"] == "#main" and page.select_one("main#main")
 
@@ -327,7 +327,7 @@ class TestLeftMenu:
         assert counts["favorites"] == 1 and counts["videos"] == 4
         page = BeautifulSoup(client.get("/").text, "html.parser")
         assert {el["data-count"]: int(el.text) for el in page.select("nav [data-count]")} == {
-            k: v for k, v in counts.items() if k != "videos"}
+            k: v for k, v in counts.items() if k not in ("videos", "archived_videos", "archived_channels")}
 
 
 class TestFetchStatusRouteFilter:
@@ -1051,13 +1051,14 @@ class TestChannelsPage:
         cards = _cards(resp)
         assert sorted(cards.pop("explore")) == ["UCalpha", "UCbravo", "UCcharlie"]
         assert cards == {"list": ["UCalpha", "UCbravo", "UCcharlie", "UCfavorite"]}
-        assert "Channels (4)" in resp.text
+        page = BeautifulSoup(resp.text, "html.parser")
+        assert page.select_one("#channel-count").text.strip() == "4 channels"
         assert "All channels" in resp.text and "data-searching" not in resp.text
-        assert resp.text.count('favorite-btn favorite-btn--active"') == resp.text.count('aria-pressed="true"') == 1
+        assert [c["data-channel-id"] for c in page.select(".channel-card[data-favorite]")] == ["UCfavorite"]
 
     def test_no_empty_sections(self, client):
         text = client.get("/channels").text
-        assert "Channels (0)" in text and "No channels found" in text
+        assert "0 channels" in text and "No channels yet" in text
         assert not any(heading in text for heading in ("Explore", "All channels", "Matching channels"))
 
     @pytest.mark.parametrize("query, found", [
@@ -1069,20 +1070,39 @@ class TestChannelsPage:
         for headers in ({}, HTMX):
             resp = client.get(f"/channels?{query}", headers=headers)
             cards = _cards(resp)
-            assert (cards["list"], len(cards["explore"])) == (found, 3)
-            assert f"Channels ({len(found)})" in resp.text
+            place = "favorites" if "favorites" in query else "list"
+            assert (cards[place], len(cards["explore"])) == (found, 3)
+            assert BeautifulSoup(resp.text, "html.parser").select_one("#channel-count").text.strip() == \
+                (f"{len(found)} of 4 channels" if len(found) < 4 else "4 channels")
             assert "data-searching" in resp.text and "Matching channels" in resp.text
 
     def test_loading_more_favorites(self, client, monkeypatch):
-        """One no longer a favorite keeps its card, but isn't in the list being continued."""
+        """One no longer a favorite has left the page, so it isn't counted."""
         monkeypatch.setattr("webapp.routes.PAGE_SIZE", 2)
         _channels(client, *({"channel_id": f"UC{i}", "is_favorite": 1} for i in range(4)))
         first = client.get("/channels?sort=channel_name&favorites=1")
         assert "favorites=1&amp;append=1" in first.text
-        assert '"#channel-grid .favorite-btn--active"' in first.text
         client.post("/api/channel/favorite/remove", json={"url": "https://www.youtube.com/channel/UC0"})
         more = client.get("/channels?sort=channel_name&favorites=1&append=1&offset=1", headers=HTMX)
-        assert _cards(more)["list"] == ["UC2", "UC3"]
+        assert _cards(more)["favorites"] == ["UC2", "UC3"]
+
+    def test_the_filters_are_buttons(self, client):
+        self._seed(client)
+        page = BeautifulSoup(client.get("/channels?has_videos=1&sort=date_added").text, "html.parser")
+        assert {b.text.strip(): b["aria-pressed"] for b in page.select("button[data-filter]")} == {
+            "Favorites": "false", "Has saved videos": "true"}
+        assert [o.text for o in page.select("[name=sort] option")] == [
+            "Most saved videos", "Most subscribers", "Name, A to Z", "Newest saved"]
+        assert page.select_one("[name=sort] option[selected]")["value"] == "date_added"
+
+    def test_a_card_says_when_it_was_saved(self, client):
+        _channels(client, {"channel_id": "UCa", "date_added": "2020-01-01", "subscriber_count": 1200, "description": "Songs"},
+                  videos=[("chrt000001", "UCa")])
+        for card in BeautifulSoup(client.get("/channels").text, "html.parser").select(".channel-card"):
+            text = " ".join(card.text.split())
+            assert re.search(r"UCa .*Saved \d+ years ago 1 saved video · 1\.2K subscribers Songs", text), text
+            assert card.select_one(".card-title")["href"] == "/channels/UCa/visit"
+            assert card.select_one("[data-act=menu]")["aria-label"] == "Actions for UCa"
 
     def test_invalid_sort_returns_400(self, client):
         assert client.get("/channels?sort=bogus").status_code == 400
@@ -1115,7 +1135,8 @@ class TestChannelsPage:
     def test_changing_the_list_updates_the_sections_above_it(self, client):
         self._seed(client)
         text = client.get("/channels?sort=channel_name", headers=HTMX).text
-        assert '<div id="channel-top" hx-swap-oob="true">' in text
+        assert '<div id="channel-top" hx-swap-oob="innerHTML">' in text
+        assert text.count('id="channel-count"') == 1 == client.get("/channels").text.count('id="channel-count"')
         assert text.count('id="channel-top"') == 1 == client.get("/channels").text.count('id="channel-top"')
 
     def test_the_top_can_be_loaded_alone(self, client):
@@ -1129,7 +1150,7 @@ class TestChannelsPage:
             conn.execute("UPDATE channels SET thumbnail_url = 'https://img.example/a'")
         conn.close()
         pictures = re.findall(r'<img[^>]*img\.example[^>]*>', client.get("/channels").text)
-        assert len(set(pictures)) == 4  # two on each card, in the list and in Explore
+        assert len(pictures) == 32 and len(set(pictures)) == 2  # two on each card, in the list and in Explore
         assert all('referrerpolicy="no-referrer"' in p for p in pictures)
 
     def test_an_opened_channel_leaves_explore_on_the_next_full_load_only(self, client):
@@ -1143,7 +1164,7 @@ class TestChannelsPage:
     def test_refresh_replaces_the_whole_set(self, client):
         _channels(client, *({"channel_id": f"UC{i:02}"} for i in range(44)))
         before = _cards(client.get("/channels"))["explore"]
-        assert client.post(f"/channels/{before[0]}/explore/remove").status_code == 204
+        assert client.post(f"/channels/{before[0]}/explore/remove").status_code == 200
         before = _cards(client.get("/channels"))["explore"]
         assert client.post("/channels/explore/refresh").status_code == 204
         assert not set(before) & set(_cards(client.get("/channels"))["explore"])
@@ -1151,24 +1172,33 @@ class TestChannelsPage:
     def test_saved_videos_link_uses_the_name_they_were_saved_under(self, client):
         _channels(client, {"channel_id": "UCa", "channel_name": "New & Shiny"}, videos=[("chrt000001", "UCa")])
         text = client.get("/channels").text
-        assert 'href="/?channel=UCa">1 saved video<' in text
+        assert 'href="/?channel=UCa">1 saved video</a>' in text
         assert "New &amp; Shiny" in text
 
     def test_no_saved_videos_no_link(self, client):
         _channels(client, {"channel_id": "UCa"})
-        assert "saved video<" not in client.get("/channels").text.replace("Has saved videos", "")
+        assert "saved video</a>" not in client.get("/channels").text
 
     def test_archived_page(self, client):
         assert "No archived channels" in client.get("/channels/archived").text
-        assert "/channels/archived" not in client.get("/channels").text
         _channels(client, {"channel_id": "UCold", "is_hidden": 1, "date_hidden": "2024-01-01T00:00:00+00:00"},
                   {"channel_id": "UCnew", "is_hidden": 1, "date_hidden": "2025-01-01T00:00:00+00:00"},
                   {"channel_id": "UCkept"})
         resp = client.get("/channels/archived")
         assert _cards(resp) == {"archived": ["UCnew", "UCold"]}
-        assert 'data-act="restore"' in resp.text and 'data-act="delete"' in resp.text
-        assert 'data-act="favorite"' not in resp.text
-        assert "/channels/archived" in client.get("/channels").text
+        assert resp.text.count('data-act="restore"') == 2 and "Archived " in resp.text
+
+    def test_the_archived_pages_are_two_tabs(self, client):
+        _channels(client, {"channel_id": "UCa", "is_hidden": 1}, {"channel_id": "UCb", "is_hidden": 1})
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            already = conn.execute("SELECT COUNT(*) FROM videos WHERE is_hidden = 1").fetchone()[0]
+        for address, current in (("/hidden", "Videos"), ("/channels/archived", "Channels")):
+            page = BeautifulSoup(client.get(address).text, "html.parser")
+            tabs = page.select(".tabs a")
+            assert [(t["href"], " ".join(t.text.split())) for t in tabs] == [
+                ("/hidden", f"Videos {already}"), ("/channels/archived", "Channels 2")]
+            assert [t.contents[0].strip() for t in tabs if t.get("aria-current") == "page"] == [current]
+            assert page.h1.text == "Archived"
 
     def test_archived_page_has_pages(self, client, monkeypatch):
         monkeypatch.setattr("webapp.routes.PAGE_SIZE", 1)
@@ -1193,6 +1223,38 @@ class TestChannelVisit:
 
     def test_unknown_channel(self, client):
         assert client.get("/channels/UCnone/visit").status_code == 404
+
+
+class TestChannelPutBack:
+    def _row(self, client):
+        with closing(sqlite3.connect(client.application.config["DATABASE"])) as conn:
+            return conn.execute("SELECT is_hidden, date_hidden, explore_since, date_last_explored FROM channels "
+                                "WHERE channel_id = 'UCa'").fetchone()
+
+    def test_not_now(self, client):
+        _channels(client, {"channel_id": "UCa"})
+        client.get("/channels")
+        before = self._row(client)
+        was = client.post("/channels/UCa/explore/remove").json["was"]
+        assert self._row(client) != before
+        assert client.post("/channels/UCa/put-back", json={"was": was}).status_code == 204
+        assert self._row(client) == before
+
+    def test_restoring_keeps_the_date_it_was_archived(self, client):
+        when = "2024-01-01T00:00:00+00:00"
+        _channels(client, {"channel_id": "UCa", "is_hidden": 1, "date_hidden": when})
+        client.post("/api/channel/unhide", json={"url": "https://www.youtube.com/channel/UCa"})
+        assert client.post("/channels/UCa/put-back", json={"was": {"date_hidden": when}}).status_code == 204
+        assert self._row(client)[:2] == (1, when)
+
+    @pytest.mark.parametrize("was", [None, {}, [], {"channel_name": "x"}, {"date_hidden": 5}, {"date_hidden": "soon"}])
+    def test_anything_else_is_refused(self, client, was):
+        _channels(client, {"channel_id": "UCa"})
+        assert client.post("/channels/UCa/put-back", json={"was": was}).status_code == 400
+
+    def test_unknown_channel(self, client):
+        assert client.post("/channels/UCnone/put-back", json={"was": {"date_hidden": None}}).status_code == 404
+        assert client.post("/channels/UCnone/explore/remove").status_code == 404
 
 
 class TestChannelActions:

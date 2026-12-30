@@ -64,7 +64,7 @@
 
   <div id="card-notice" class="action-notice" role="status"></div>
   <script type="application/json" id="tag-names">{{ tag_names | tojson }}</script>
-  {% for file in ("tag-shared.js", "notice.js", "menu.js", "tag-panel.js", "video-cards.js") %}
+  {% for file in ("tag-shared.js", "notice.js", "menu.js", "cards.js", "tag-panel.js", "video-cards.js") %}
   <script src="{{ url_for('static', filename=file) }}"></script>
   {% endfor %}
   {% block scripts %}{% endblock %}

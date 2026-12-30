@@ -2,7 +2,7 @@
 {% set place = place | default("favorites" if (filters is defined and filters.favorites_only) else "list") %}
 {% set name = video.title or video.video_id %}
 {% set visit = url_for('main.visit', video_id=video.video_id) %}
-<article class="video-card" data-video-id="{{ video.video_id }}" data-title="{{ name }}" data-place="{{ place }}"
+<article class="card video-card" data-video-id="{{ video.video_id }}" data-title="{{ name }}" data-place="{{ place }}"
          {% if video.channel_id %}data-channel-id="{{ video.channel_id }}"{% endif %}
          {% if video.is_favorite %}data-favorite{% endif %} {% if video.video_id in watch_later_ids %}data-queued{% endif %}
          {% if place == "watch_later" %}draggable="true"{% endif %}>
@@ -22,14 +22,14 @@
     </span>
     {% endif %}
   </div>
-  <div class="video-heading">
-    <h3><a href="{{ visit }}" class="video-title" target="_blank" rel="noopener noreferrer" data-visit draggable="false">{{ name }}</a></h3>
+  <div class="card-heading">
+    <h3><a href="{{ visit }}" class="card-title" target="_blank" rel="noopener noreferrer" data-visit draggable="false">{{ name }}</a></h3>
     <button type="button" class="more-btn" data-act="menu" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for {{ name }}">•••</button>
   </div>
   {% if video.channel_name %}
   <a href="{{ url_for('main.index', channel=video.channel_name) }}" class="video-channel" draggable="false">{{ video.channel_name }}</a>
   {% endif %}
-  <p class="video-stats">{{ video | card_stats(place, filters.sort if filters is defined else sort) }}</p>
+  <p class="card-stats">{{ video | card_stats(place, filters.sort if filters is defined else sort) }}</p>
   {% include "_tag_pills.html" %}
   {% if place == "archived" %}<button type="button" class="secondary-btn" data-act="restore">Restore</button>{% endif %}
 </article>

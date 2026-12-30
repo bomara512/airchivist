@@ -1,0 +1,2 @@
+<p id="channel-count" class="video-count" role="status" hx-swap-oob="innerHTML">
+  {%- set out_of = counts.channels %}{{ "{:,}".format(channel_count) }}{% if channel_count != out_of %} of {{ "{:,}".format(out_of) }}{% endif %} channel{{ "" if out_of == 1 else "s" }}</p>

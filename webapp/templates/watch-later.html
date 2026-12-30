@@ -3,7 +3,7 @@
 {% block heading %}Watch Later{% endblock %}
 
 {% block content %}
-<div class="video-grid">
+<div class="card-grid">
   {% for video in queue %}
   {% with place="watch_later", position=loop.index %}
   {% include "_video_card.html" %}

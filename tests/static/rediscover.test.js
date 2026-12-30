@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s);
 const tick = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 const panel = (...names) => `<section class="shelf" id="rediscover-shelf" data-shelf="rediscover">
   <h2><button class="shelf-fold"></button></h2><span class="shelf-note"><button data-act="new-picks">x</button></span><span class="shelf-place"></span>
-  <div class="shelf-body"><button class="shelf-arrow--back"></button><div class="shelf-track">${names.map(n => `<article class="video-card">${n}</article>`).join('')}</div>
+  <div class="shelf-body"><button class="shelf-arrow--back"></button><div class="shelf-track">${names.map(n => `<article class="card video-card">${n}</article>`).join('')}</div>
   <button class="shelf-arrow--next"></button><p class="shelf-empty" hidden></p></div></section>`;
 const state = (active, search = '') => { $('#filter-state').textContent = JSON.stringify({ active, values: { search } }); };
 let app, answer;

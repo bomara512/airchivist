@@ -173,17 +173,20 @@ def get_video_channel_names(conn: sqlite3.Connection) -> list[str]:
 
 
 def get_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    """How many things each page in the left menu lists."""
+    """How many things each page in the left menu, and each Archived tab, lists."""
     def count(sql: str) -> int:
         return conn.execute(f"SELECT COUNT(*) FROM {sql}").fetchone()[0]
 
+    archived_videos, archived_channels = count_hidden_videos(conn), count_channels(conn, archived=True)
     return {
         "videos": count_videos(conn),
         "favorites": count_videos(conn, VideoListFilters(favorites_only=True)),
         "watch_later": count("watch_later"),
         "channels": count_channels(conn),
         "tags": count("tags WHERE is_canonical = 1"),
-        "archived": count_hidden_videos(conn) + count_channels(conn, archived=True),
+        "archived": archived_videos + archived_channels,
+        "archived_videos": archived_videos,
+        "archived_channels": archived_channels,
     }
 
 

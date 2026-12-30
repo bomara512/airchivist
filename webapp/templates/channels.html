@@ -6,27 +6,29 @@
       hx-get="{{ url_for('main.channels') }}"
       hx-target="#channel-container"
       hx-push-url="true"
-      hx-trigger="change from:select, change from:input[type=checkbox], keyup changed delay:300ms from:input[name=search]">
-  <div class="filter-row">
-    <input name="search" value="{{ current_search or '' }}" placeholder="Search channels…" autocomplete="off">
-    <select name="sort">
-      <option value="video_count"      {% if current_sort == 'video_count'      %}selected{% endif %}>Most saved videos</option>
-      <option value="subscriber_count" {% if current_sort == 'subscriber_count' %}selected{% endif %}>Most subscribers</option>
-      <option value="channel_name"     {% if current_sort == 'channel_name'     %}selected{% endif %}>Name A–Z</option>
-      <option value="date_added"       {% if current_sort == 'date_added'       %}selected{% endif %}>Recently added</option>
-    </select>
-    <label class="filter-check">
-      <input type="checkbox" name="has_videos" value="1" {% if has_videos %}checked{% endif %}>
-      Has saved videos
-    </label>
-    <label class="filter-check">
-      <input type="checkbox" name="favorites" value="1" {% if favorites_only %}checked{% endif %}>
-      Favorites
-    </label>
+      hx-trigger="submit, change from:select, input changed delay:300ms from:input[name=search]">
+  <div class="search-row">
+    <input type="search" name="search" class="search-box" value="{{ current_search or '' }}" placeholder="Search your channels" aria-label="Search your channels">
+  </div>
+  <div class="list-row">
+    {% include "_channel_count.html" %}
+    {# The filters' only record of being on: channels.js adds them to the request. #}
+    {% for name, label, is_on in (("favorites", "Favorites", favorites_only), ("has_videos", "Has saved videos", has_videos)) %}
+    <button type="button" class="toggle" data-filter="{{ name }}" aria-pressed="{{ 'true' if is_on else 'false' }}">{{ label }}</button>
+    {% endfor %}
+    <div class="list-order">
+      <label>Sort
+        <select name="sort">
+          {% for value, label in sorts.items() %}
+          <option value="{{ value }}"{% if value == current_sort %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
   </div>
 </form>
 
-<div id="channel-top">{% include "_channels_top.html" %}</div>
+{% include "_channels_top.html" %}
 <div id="channel-container">
   {% include "_channels_container.html" %}
 </div>

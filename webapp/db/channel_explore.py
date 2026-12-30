@@ -74,8 +74,15 @@ def refresh_explore(conn: sqlite3.Connection) -> None:
         _retire(conn, _ids(conn, "SELECT channel_id FROM channels WHERE explore_since IS NOT NULL"))
 
 
-def skip_explore(conn: sqlite3.Connection, channel_id: str) -> None:
-    """Not now: its place goes to another, and it waits its turn again."""
+def skip_explore(conn: sqlite3.Connection, channel_id: str) -> dict:
+    """Not now: its place goes to another, and it waits its turn again. Returns its dates as they
+    were, for `put_channel_back`, or {} if it wasn't showing."""
     with conn:
-        _retire(conn, _ids(conn, "SELECT channel_id FROM channels WHERE explore_since IS NOT NULL AND channel_id = ?",
-                           channel_id))
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT explore_since, date_last_explored FROM channels "
+                           "WHERE channel_id = ? AND explore_since IS NOT NULL", (channel_id,)).fetchone()
+        if row is None:
+            return {}
+        _retire(conn, [channel_id])
+    # With its old date it takes its old place again, and the newcomer, now one too many, leaves.
+    return {"explore_since": row[0], "date_last_explored": row[1]}

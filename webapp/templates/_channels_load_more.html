@@ -1,6 +1,4 @@
-{% for ch in channels %}
-{% with place="list" %}{% include "_channel_card.html" %}{% endwith %}
-{% endfor %}
+{% for ch in channels %}{% include "_channel_card.html" %}{% endfor %}
 <div id="load-more" hx-swap-oob="true">
   {% include "_channels_more_button.html" %}
 </div>

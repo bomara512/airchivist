@@ -65,6 +65,7 @@ def create_app(db_path: str, host: str = "localhost") -> Flask:
     app.jinja_env.filters["view_count"] = _filters.format_view_count
     app.jinja_env.filters["duration"] = _filters.format_duration
     app.jinja_env.filters["card_picture"] = _filters.card_picture
+    app.jinja_env.filters["ago"] = _filters.ago
     app.jinja_env.filters["card_stats"] = _filters.card_stats
 
     return app

@@ -1,15 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Archived channels — Airchivist{% endblock %}
-{% block heading %}Archived channels{% endblock %}
+{% block heading %}Archived{% endblock %}
 {% block content %}
-<div class="page-header">
-  <span>{{ total }} channel{{ "" if total == 1 else "s" }}</span>
-  <a href="{{ url_for('main.channels') }}" class="section-link">Back to Channels</a>
-</div>
-{% if channels %}
-<div class="channel-grid">
+{% include "_archived_tabs.html" %}
+<div class="card-grid">
   {% for ch in channels %}{% with place="archived" %}{% include "_channel_card.html" %}{% endwith %}{% endfor %}
 </div>
+<p class="empty-state">No archived channels.</p>
 {% if total_pages > 1 %}
 <nav class="pagination">
   {% if prev_url %}<a href="{{ prev_url }}" class="page-btn">← Prev</a>{% endif %}
@@ -17,8 +14,9 @@
   {% if next_url %}<a href="{{ next_url }}" class="page-btn">Next →</a>{% endif %}
 </nav>
 {% endif %}
-{% else %}
-<p class="empty-state">No archived channels.</p>
-{% endif %}
-<script src="{{ url_for('static', filename='channels.js') }}" defer></script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='shelf.js') }}"></script>
+<script src="{{ url_for('static', filename='channels.js') }}"></script>
 {% endblock %}

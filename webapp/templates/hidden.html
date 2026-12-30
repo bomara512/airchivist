@@ -1,22 +1,20 @@
 {% extends "base.html" %}
 {% block title %}Archived videos — Airchivist{% endblock %}
-{% block heading %}Archived videos{% endblock %}
+{% block heading %}Archived{% endblock %}
 
 {% block content %}
-<div class="page-header">
-  <span>{{ total }} video{{ "" if total == 1 else "s" }}</span>
-  <form id="sort-form" method="get" action="{{ url_for('main.hidden') }}">
-    <label>Sort
-      <select name="sort" autocomplete="off" onchange="this.form.submit()">
-        {% for value, choice in sorts.items() %}
-        <option value="{{ value }}"{% if value == sort %} selected{% endif %}>{{ choice.label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-  </form>
-</div>
+{% include "_archived_tabs.html" %}
+<form class="list-row" method="get" action="{{ url_for('main.hidden') }}">
+  <label class="list-order">Sort
+    <select name="sort" autocomplete="off" onchange="this.form.submit()">
+      {% for value, choice in sorts.items() %}
+      <option value="{{ value }}"{% if value == sort %} selected{% endif %}>{{ choice.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+</form>
 
-<div class="video-grid">
+<div class="card-grid">
   {% for video in videos %}
   {% with place="archived" %}{% include "_video_card.html" %}{% endwith %}
   {% endfor %}

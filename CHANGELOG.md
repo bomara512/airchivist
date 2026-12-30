@@ -6,6 +6,18 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate �
 
 ## 2026-12-29
 
+### feat: channels and archived pages in the new look
+
+Fifth step of the new look. A channel's card now looks and works like a video's: the same size, ••• menu, messages and
+Undo. "Favorites" and "Has saved videos" are buttons beside the count, and the two Archived pages are joined by tabs.
+
+- Pro: "Not now" and Restore can be undone too, and a restored channel put back keeps the day it was archived.
+- Pro: every card says when the channel was saved. Only Explore did, as "Found in 2019".
+- Pro: videos and channels share one piece of code for menus and for leaving a list.
+- Con: which channels are favorites no longer shows while browsing, only in the menu or with the Favorites button.
+- Con: with Favorites on, a channel you remove leaves the list at once instead of waiting for the next load.
+- Con: the "Archived" link on the Channels page is gone; it is now Archived in the left menu, then the Channels tab.
+
 ### feat: Rediscover and Explore as sliding panels
 
 Fourth step of the new look. Both are tinted panels, with arrows that slide a full set of cards over a second, round

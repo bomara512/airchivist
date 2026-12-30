@@ -1,0 +1,5 @@
+<nav class="tabs" aria-label="Archived">
+  {% for name, endpoint, count in (("Videos", "main.hidden", "archived_videos"), ("Channels", "main.channels_archived", "archived_channels")) %}
+  <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ name }} <span data-count="{{ count }}">{{ "{:,}".format(counts[count]) }}</span></a>
+  {% endfor %}
+</nav>

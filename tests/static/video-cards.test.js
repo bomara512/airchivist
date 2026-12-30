@@ -5,7 +5,7 @@ const { closeMenu } = require('../../webapp/static/menu.js');
 const $ = s => document.querySelector(s);
 const tick = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 const card = (id, place, { favorite = false, queued = false } = {}) => `
-  <article class="video-card" data-video-id="${id}" data-title="Video ${id}" data-channel-id="UC1" data-place="${place}"
+  <article class="card video-card" data-video-id="${id}" data-title="Video ${id}" data-channel-id="UC1" data-place="${place}"
     ${favorite ? 'data-favorite' : ''} ${queued ? 'data-queued' : ''}>
     <a href="#" data-visit>t</a><button data-act="menu"></button>
     ${place === 'archived' ? '<button data-act="restore"></button>' : ''}<div class="video-tags"></div></article>`;

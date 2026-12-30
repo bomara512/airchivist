@@ -1,6 +1,6 @@
+{# Above the list. Its element stays, and what is in it is replaced after every change. #}
 {% from "_shelf.html" import shelf_panel %}
-<h2 class="section-label">Channels ({{ channel_count }})
-  {% if archived_count %}<a href="{{ url_for('main.channels_archived') }}" class="section-link">Archived</a>{% endif %}</h2>
+<div id="channel-top" hx-swap-oob="innerHTML">
 {% if explore %}
 {% call(part) shelf_panel("explore", "Explore", empty=False, searching=is_search) %}
   {% if part == "cards" %}
@@ -8,4 +8,5 @@
   {% else %}Each waits here until you open, favorite, archive or skip it, or <button type="button" class="link-btn" data-act="refresh">show others</button>{% endif %}
 {% endcall %}
 {% endif %}
-{% if explore %}<h3 class="section-label">{{ "Matching channels" if is_search else "All channels" }}</h3>{% endif %}
+{% if channel_count %}<h2 class="section-label">{{ "Matching channels" if is_search else "All channels" }}</h2>{% endif %}
+</div>
