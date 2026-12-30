@@ -6,6 +6,17 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate �
 
 ## 2026-12-29
 
+### feat: tags page in the new look
+
+Sixth step of the new look. The columns, dragging, shortcuts and AI suggestions are unchanged; the page's design is to be
+rethought later. Rename, merge, move to a group and delete are now in one ••• menu beside the tag's name.
+
+- Pro: messages look and last the same as everywhere else, and stay while they are pointed at.
+- Pro: the count in the left menu follows when a tag is made, merged or deleted.
+- Pro: the page has one main heading instead of three, so a screen reader can tell what page it is.
+- Fix: the red button in the dialogs for merging and deleting a tag had lost its style.
+- Con: moving a tag to another group takes three clicks instead of two. Dragging it still works.
+
 ### feat: channels and archived pages in the new look
 
 Fifth step of the new look. A channel's card now looks and works like a video's: the same size, ••• menu, messages and

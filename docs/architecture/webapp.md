@@ -41,7 +41,7 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 | `webapp/timeutil.py` | `as_utc()`, shared by `filters.py` and the DB layer |
 | `webapp/db/` | Every SQL statement, by domain (below) |
 | `webapp/templates/` | One template per page; names starting with `_` are partials |
-| `webapp/static/` | `style.css`; `tags.js` (tag page), `cards.js`, `menu.js` and `notice.js` (what video and channel cards share), `video-cards.js` with `tag-panel.js`, `channels.js`, `tag-shared.js` (used by both), `filters.js` (the library's form), `channels.js`, `shelf.js` (Rediscover and Explore), `rediscover.js`; `htmx.min.js`, vendored so nothing loads from a CDN |
+| `webapp/static/` | `style.css`; `tags.js` (tag page), `menu.js` and `notice.js` (the ••• menu and the message with Undo, on every page), `cards.js` (what video and channel cards share), `video-cards.js` with `tag-panel.js`, `channels.js`, `tag-shared.js` (used by both), `filters.js` (the library's form), `channels.js`, `shelf.js` (Rediscover and Explore), `rediscover.js`; `htmx.min.js`, vendored so nothing loads from a CDN |
 
 ---
 
@@ -370,6 +370,8 @@ Spec: `docs/superpowers/specs/2026-12-24-tag-page-design.md`. One screen, chosen
 
 The tag routes are for Airchivist's own pages only (see "Other websites are refused"), and their POST bodies must be JSON.
 
+**A Tag's own actions** (Rename, Merge into…, Move to group…, Delete Tag) are in the ••• menu beside its name. Renaming, merging and deleting can't be undone, so each asks in a dialog that says what will change. Undo here is the page's own rather than `say`'s, because the U key shares it.
+
 **In the browser**: rows leave the list at once and the server's real state replaces the lists afterwards. Writes are sent one at a time in order, and nothing is reloaded while one is waiting, so fast repeated keys can't act on a row twice or bring back a stale list. 80 rows are drawn at first; Select all covers all of them. Everything done by dragging also has a button. Wording: a Tag *includes* YouTube tags, a video *has* a Tag, and a YouTube tag is *added to* or *moved between* Tags. Nothing "gives" a Tag; the user found that word unclear. Single keys do nothing while typing, with a dialog open, or when held down. Tags on the left are links, because Firefox may drag a button only by its text.
 
 ### Edit tags
@@ -397,9 +399,9 @@ the forced `tool_choice`, and the "did it actually call the tool" check.
 
 ### Page frame, colors and type
 
-`base.html` gives every page a left menu, one `<h1>` (the `heading` block, which the page title reuses) and a skip link. Below 800 pixels the menu sits on top. The Tags page hides its `<h1>` visually, because its columns carry their own headings.
+`base.html` gives every page a left menu, one `<h1>` (the `heading` block, which the page title reuses) and a skip link. Below 800 pixels the menu sits on top. The Tags page hides its `<h1>` visually, because its columns carry their own headings, which are `<h2>`.
 
-- **Counts in the menu** come from `get_counts`: each is what its page lists, so a favorite that can't be watched isn't counted. After a change, `refreshCounts()` in `page.js` asks `GET /counts` for them. A failure there is silent, since the next page load corrects it.
+- **Counts in the menu** come from `get_counts` (the Tags page sets its own from the data it holds): each is what its page lists, so a favorite that can't be watched isn't counted. After a change, `refreshCounts()` in `page.js` asks `GET /counts` for them. A failure there is silent, since the next page load corrects it.
 - **Colors** are tokens in `:root`, each written once as `light-dark(light, dark)`. The theme select sets `data-theme` on `<html>`, which only changes `color-scheme`. "System" removes it. A small script in `<head>` applies the stored choice before anything is drawn, so a dark page doesn't flash white.
 - **Blue** (`--accent`) is for selections, links and the main button; **red** (`--danger`) only for deleting. `--panel` is behind Rediscover and Explore.
 - `tests/webapp/test_style.py` fails on text with contrast under 4.5 to 1 in either theme, on a literal color, font size or weight outside `:root`, and on an unused or missing token. A deliberate literal ends in `/* fixed: <reason> */`: badges on pictures, and characters used as icons.

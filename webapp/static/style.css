@@ -151,7 +151,7 @@ button.tag-pill { flex: none; }
 
 /* Load more */
 #load-more { display: flex; justify-content: center; margin: 2rem 0 1rem; }
-.load-more-btn { background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-input); padding: 0.5rem 2rem; border-radius: 4px; font-size: var(--font-size-sm); cursor: pointer; }
+.load-more-btn { background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-input); padding: 0.5rem 2rem; border-radius: 8px; font-size: var(--font-size-sm); cursor: pointer; }
 .load-more-btn:hover { border-color: var(--border-strong); }
 .load-more-btn.htmx-request { opacity: 0.5; cursor: default; }
 
@@ -163,7 +163,7 @@ button.tag-pill { flex: none; }
 
 /* Pagination */
 .pagination { display: flex; align-items: center; justify-content: center; gap: 1rem; margin: 2rem 0 1rem; }
-.page-btn { background: var(--bg-elevated); color: var(--text); text-decoration: none; padding: 0.4rem 0.9rem; border-radius: 4px; font-size: var(--font-size-sm); }
+.page-btn { background: var(--bg-elevated); color: var(--text); text-decoration: none; padding: 0.4rem 0.9rem; border-radius: 8px; font-size: var(--font-size-sm); }
 .page-btn:hover { background: var(--bg-hover); }
 .page-btn--disabled { color: var(--text-muted); cursor: default; }
 .page-info { color: var(--text-muted); font-size: var(--font-size-sm); }
@@ -175,9 +175,9 @@ button.tag-pill { flex: none; }
 .group h2 { margin: 1.5rem 0 0.75rem; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 0.4rem; }
 
 /* Buttons */
-.secondary-btn { background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-input); padding: 0.4rem 0.9rem; border-radius: 4px; cursor: pointer; font-size: var(--font-size-sm); }
+.secondary-btn { background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-input); padding: 0.4rem 0.9rem; border-radius: 8px; cursor: pointer; font-size: var(--font-size-sm); }
 .secondary-btn:hover { border-color: var(--border-strong); }
-.primary-btn { background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); padding: 0.4rem 0.9rem; border-radius: 4px; cursor: pointer; font-size: var(--font-size-sm); }
+.primary-btn { background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); padding: 0.4rem 0.9rem; border-radius: 8px; cursor: pointer; font-size: var(--font-size-sm); }
 .primary-btn:hover { background: var(--accent-hover); }
 
 /* What floats over the page: the ••• menu, and a video's tags */
@@ -236,12 +236,12 @@ main:has(#tag-page) .page-title { position: absolute; clip-path: inset(50%); }
 
 .tag-list { display: flex; flex-direction: column; border-right: 1px solid var(--border); overflow: hidden; }
 .tag-list header { padding: 0.75rem 1rem 0.5rem; display: grid; gap: 0.5rem; }
-.tag-list h1 { font-size: var(--font-size-lg); margin: 0; }
+.tag-list h2 { font-size: var(--font-size-lg); margin: 0; }
 .tag-views { display: flex; gap: 0.25rem; }
 .tag-views button { flex: 1; background: none; border: 1px solid transparent; border-bottom: 2px solid var(--border); color: var(--text-muted); padding: 0.35rem 0.25rem; }
 .tag-views button:hover { color: var(--text); }
 .tag-views button[aria-pressed=true] { border-bottom-color: var(--accent); color: var(--text); font-weight: var(--font-weight-semibold); }
-.tag-search, .tag-picker input, .tag-dialog input, .tag-dialog select, .tag-tag-line select { background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-input); border-radius: 6px; padding: 0.4rem 0.65rem; font: inherit; font-size: var(--font-size-sm); box-sizing: border-box; }
+.tag-search, .tag-picker input, .tag-dialog input, .tag-dialog select { background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-input); border-radius: 6px; padding: 0.4rem 0.65rem; font: inherit; font-size: var(--font-size-sm); box-sizing: border-box; }
 .tag-search { width: 100%; }
 .tag-tools { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; min-height: 1.9rem; }
 .tag-all { display: flex; align-items: center; gap: 0.6rem; color: var(--text-muted); font-size: var(--font-size-sm); white-space: nowrap; }
@@ -273,8 +273,10 @@ main:has(#tag-page) .page-title { position: absolute; clip-path: inset(50%); }
 .tag-drag-badge { position: fixed; top: -100px; background: var(--accent); color: var(--on-accent); font-weight: var(--font-weight-bold); padding: 0.4rem 0.8rem; border-radius: 999px; }
 
 .tag-pane { padding: 1.25rem 1.75rem 3rem; }
-.tag-pane h1 { margin: 0; overflow-wrap: anywhere; }
-.tag-pane h2 { color: var(--text-muted); font-size: var(--font-size-sm); margin: 1.5rem 0 0.5rem; }
+.tag-pane-heading { display: flex; align-items: center; gap: 0.75rem; }
+.tag-pane h2 { margin: 0; font-size: var(--font-size-xl); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.tag-pane-heading .more-btn { margin: 0; }
+.tag-pane h3 { color: var(--text-muted); font-size: var(--font-size-sm); margin: 1.5rem 0 0.5rem; }
 .tag-pane p { margin: 0 0 0.25rem; }
 .tag-pane kbd { border: 1px solid currentColor; border-radius: 4px; font-family: ui-monospace, monospace; font-size: var(--font-size-2xs); margin-left: 0.4rem; opacity: 0.7; padding: 0 0.3rem; }
 .tag-back { background: none; border: 0; color: var(--text-muted); padding: 0; margin-bottom: 0.75rem; }
@@ -334,7 +336,7 @@ form { margin: 0 0 1.5rem; }
   justify-content: flex-end;
 }
 
-.danger-btn { background: var(--danger); color: var(--on-danger); border: 1px solid var(--danger); padding: 0.4rem 0.9rem; border-radius: 8px; cursor: pointer; }
+.danger-btn { background: var(--danger); color: var(--on-danger); border: 1px solid var(--danger); padding: 0.4rem 0.9rem; border-radius: 8px; cursor: pointer; font-size: var(--font-size-sm); }
 
 
 

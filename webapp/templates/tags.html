@@ -4,5 +4,8 @@
 {% block content %}
 <div id="tag-page"></div>
 <script type="application/json" id="tag-page-data">{{ data | tojson }}</script>
-<script src="{{ url_for('static', filename='tags.js') }}" defer></script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='tags.js') }}"></script>
 {% endblock %}

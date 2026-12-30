@@ -1,4 +1,6 @@
 const { startTagPage } = require('../../webapp/static/tags.js');
+const { closeMenu } = require('../../webapp/static/menu.js');
+const { say } = require('../../webapp/static/notice.js');
 
 const ODD = `100% "é" _a/b's <img src=x onerror=boom> 🍞?&#`;
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -11,6 +13,11 @@ const row = name => $$('.tag-row').find(e => e.querySelector('.tag-row-name').te
 const tick0 = tick;
 const button = (text, within = document) =>
   [...within.querySelectorAll('button')].find(b => b.textContent.replace(/\s+/g, ' ').trim().startsWith(text));
+const menuItems = () => $$('[role=menuitem]');
+const choose = async label => {
+  await click($('.tag-pane [data-act=menu]'));
+  await click(menuItems().find(i => i.textContent === label));
+};
 const posts = path => calls.filter(c => c.method === 'POST' && (!path || c.path === path));
 const key = (k, target = document.body) =>
   target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
@@ -70,7 +77,7 @@ function reply(path, value) { replies[path] = value; }
 function start(data = makeData(), url = '/tags') {
   if (page) page.stop();
   history.replaceState(null, '', url);
-  document.body.innerHTML = '<div id="tag-page"></div>';
+  document.body.innerHTML = `<b data-count="tags">0</b><div id="tag-page"></div><div id="card-notice" class="action-notice"></div>`;
   root = $('#tag-page');
   replies['/tags/data'] = replies['/tags/data'] || data;
   page = startTagPage(root, JSON.parse(JSON.stringify(data)));
@@ -113,7 +120,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => { page.stop(); page = null; });
+afterEach(() => { page.stop(); page = null; closeMenu(); say(''); });
 
 const refusal = (message, status = 409, data = {}) => Object.assign(new Error(message), { status, data });
 
@@ -122,7 +129,7 @@ describe('unsorted', () => {
 
   test('opens on the first row, with its videos', () => {
     expect(rowNames()).toEqual(['riffs', 'chords', 'solo', 'live']);
-    expect($('.tag-pane h1').textContent).toBe('riffs');
+    expect($('.tag-pane h2').textContent).toBe('riffs');
     expect($('.tag-video').textContent).toContain('<b>bold</b>');
   });
 
@@ -135,7 +142,7 @@ describe('unsorted', () => {
     await click(button('✓ music', row('chords')));
     expect(posts('/tags/act')[0].body).toMatchObject({ action: 'include', names: ['chords'], tag_id: 1 });
     expect(rowNames()).not.toContain('chords');
-    expect($('.tag-pane h1').textContent).toBe('riffs');
+    expect($('.tag-pane h2').textContent).toBe('riffs');
   });
 
   test.each([
@@ -150,7 +157,7 @@ describe('unsorted', () => {
   test('Enter accepts and the next row opens', async () => {
     key('Enter'); await tick();
     expect(posts('/tags/act')[0].body.names).toEqual(['riffs']);
-    expect($('.tag-pane h1').textContent).toBe('chords');
+    expect($('.tag-pane h2').textContent).toBe('chords');
   });
 
   test('Enter before the server answers never acts twice on one row', async () => {
@@ -237,7 +244,7 @@ describe('unsorted', () => {
 
   test('with nothing unsorted it opens on the first Tag', async () => {
     await start(makeData({ unsorted: [] }));
-    expect($('.tag-pane h1').textContent).toBe('music');
+    expect($('.tag-pane h2').textContent).toBe('music');
   });
 });
 
@@ -352,7 +359,7 @@ describe('selecting', () => {
     await type($('dialog .tag-picker input'), 'food');
     await click($('dialog .tag-picker li'));
     expect(posts('/tags/act')[0].body).toMatchObject({ action: 'include', names: ['riffs', 'chords'], tag_id: 2 });
-    expect($('.tag-pane h1').textContent).toBe('solo');
+    expect($('.tag-pane h2').textContent).toBe('solo');
   });
 });
 
@@ -457,13 +464,36 @@ describe('a Tag', () => {
     expect($('.tag-pane').textContent.replace(/\s+/g, ' ')).toContain(text);
     expect(button(action, $('.tag-pane'))).toBeTruthy();
     key('Escape'); await tick();
-    expect($('.tag-pane h1').textContent).toBe('music');
+    expect($('.tag-pane h2').textContent).toBe('music');
+  });
+
+  test('what is done to a Tag is in one menu', async () => {
+    const opener = $('.tag-pane [data-act=menu]');
+    expect(opener.getAttribute('aria-label')).toBe('Actions for music');
+    await click(opener);
+    expect(menuItems().map(i => i.textContent)).toEqual(['Rename', 'Merge into…', 'Move to group…', 'Delete Tag']);
+    key('u', menuItems()[0]); await tick();  // a shortcut of the page, which is not in use now
+    expect(posts()).toEqual([]);
+    key('Escape', menuItems()[0]);
+    expect(document.activeElement).toBe(opener);
+  });
+
+  test('the menu keeps the keyboard when the page is drawn again', async () => {
+    $('.tag-pane [data-act=menu]').focus();
+    await click(button('Exclude', row('guitar')));
+    $('.tag-pane [data-act=menu]').focus();
+    key('u'); await tick();
+    expect(document.activeElement).toBe($('.tag-pane [data-act=menu]'));
   });
 
   test('its group, and undoing a hand edit', async () => {
-    const select = $('.tag-pane select');
+    expect($('.tag-tag-line').textContent).toBe('5 videos · Hobbies');
+    await choose('Move to group…');
+    const select = $('dialog select');
+    expect(select.value).toBe('7');
     select.value = '';
-    select.dispatchEvent(new Event('change', { bubbles: true })); await tick();
+    await click(button('Move', $('dialog')));
+    expect($('dialog').open).toBe(false);
     expect(posts('/tags/act')[0].body).toMatchObject({ action: 'move', tag_id: 1, group_id: null });
     await click(button('Undo my edit'));
     expect(posts('/tags/act').at(-1).body).toEqual({ action: 'forget_edits', tag_id: 1, videos: ['v9'] });
@@ -472,7 +502,7 @@ describe('a Tag', () => {
   test('rename follows the Tag to its new id', async () => {
     reply('/tags/preview', { videos: 0, taken_from: 'music', existing_tag_id: null, third_tag: null });
     reply('/tags/1/rename', { tag_id: 2 });
-    await click(button('Rename'));
+    await choose('Rename');
     await type($('dialog input[name=name]'), 'tunes');
     expect($('dialog').textContent).not.toContain('taken');
     await click(button('Rename', $('dialog')));
@@ -484,7 +514,7 @@ describe('a Tag', () => {
     reply('/tags/preview', (_, url) => url.searchParams.has('merge')
       ? { videos: 6, third_tag: 'concerts' } : { videos: 0, taken_from: null, existing_tag_id: 2 });
     reply('/tags/1/merge', { tag_id: 2 });
-    await click(button('Rename'));
+    await choose('Rename');
     await type($('dialog input[name=name]'), 'food');
     await click(button('Merge into “food”', $('dialog')));
     expect($('dialog').textContent).toContain('6 videos');
@@ -496,12 +526,12 @@ describe('a Tag', () => {
 
   test('merge and delete ask first', async () => {
     reply('/tags/preview', { videos: 6, third_tag: null });
-    await click(button('Merge into…'));
+    await choose('Merge into…');
     await type($('dialog .tag-picker input'), 'm');
     expect($$('dialog .tag-picker li')).toHaveLength(0);  // not itself, and nothing to create
     await click(button('Cancel', $('dialog')));
     reply('/tags/1/delete', {});
-    await click(button('Delete'));
+    await choose('Delete Tag');
     expect($('dialog').textContent).toContain('5 videos');
     expect(posts()).toEqual([]);
     await click(button('Delete Tag', $('dialog')));
@@ -612,7 +642,7 @@ describe('the videos of a Tag', () => {
   beforeEach(() => start(makeData(), '/tags?tag=1'));
 
   test('all are listed, each with its reason', () => {
-    expect($('.tag-pane-videos h2').textContent).toBe('4 videos with this Tag');
+    expect($('.tag-pane-videos h3').textContent).toBe('4 videos with this Tag');
     expect([why(0), why(3)]).toEqual(['has guitar, bass', 'added by you']);
   });
 
@@ -851,6 +881,16 @@ test('counts say what they count', async () => {
   expect($('[data-tag="1"]').title).toBe('5 videos');
 });
 
+test('the left menu’s count follows', async () => {
+  await start();
+  expect($('[data-count=tags]').textContent).toBe('2');
+  const more = makeData();
+  more.sidebar.ungrouped.push({ id: 3, name: 'travel', videos: 1 });
+  reply('/tags/data', more);
+  key('Enter'); await tick();
+  expect($('[data-count=tags]').textContent).toBe('3');
+});
+
 describe('found in review', () => {
   const tell = facts => refusal('That name is already in use', 409, { tell: facts });
 
@@ -886,7 +926,7 @@ describe('found in review', () => {
       const facts = { videos: 20, taken_from: 'strings' };
       reply('/tags/preview', { ...facts, existing_tag_id: null, third_tag: null });
       reply(path, { tag_id: 2 });
-      await click(button(opener));
+      await (button(opener) ? click(button(opener)) : choose(opener));
       $('dialog input[name=name]').value = 'banjo';
       await click(button(ok, $('dialog')));
       expect(posts(path)).toEqual([]);
@@ -1010,7 +1050,7 @@ test('an odd name is text everywhere, and is sent exactly', async () => {
   await start(makeData({ unsorted: [yt(ODD, 3, { kind: 'new', tag_id: null, name: ODD })],
     sidebar: { ...makeData().sidebar, ungrouped: [{ id: 2, name: ODD, videos: 1 }] } }));
   expect($$('img[src=x]')).toEqual([]);
-  expect($('.tag-pane h1').textContent).toBe(ODD);
+  expect($('.tag-pane h2').textContent).toBe(ODD);
   expect($('[data-tag="2"]').textContent).toContain(ODD);
   expect(calls.find(c => c.path === '/tags/youtube').url.searchParams.get('name')).toBe(ODD);
   await drag(row(ODD), $('[data-tag="2"]'));

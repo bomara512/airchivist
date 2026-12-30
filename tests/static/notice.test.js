@@ -1,4 +1,4 @@
-const { say, inTurn } = require('../../webapp/static/notice.js');
+const { notify, say, inTurn } = require('../../webapp/static/notice.js');
 
 const $ = s => document.querySelector(s);
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -65,4 +65,14 @@ test('jobs run one at a time, and a failure doesn’t stop the next', async () =
   await tick();
   expect(order).toEqual(['a', 'b']);
   expect($('#card-notice').textContent).toBe('Broken');
+});
+
+test('other buttons can be offered, for longer', () => {
+  const run = jest.fn();
+  notify('Excluded it', [{ label: 'Ignore it too', run }], 20000);
+  jest.advanceTimersByTime(19000);
+  $('#card-notice button').click();
+  expect(run).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(2000);
+  expect($('#card-notice').textContent).toBe('');
 });

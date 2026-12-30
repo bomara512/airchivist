@@ -14,6 +14,9 @@ const MENU_ICONS = Object.fromEntries(Object.entries({
   top: '<path d="M5 4h14M12 20V9M7 13l5-5 5 5"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/>',
+  merge: '<path d="M5 4v4c0 4 7 4 7 8v4M19 4v4c0 4-7 4-7 8M9 17l3 3 3-3"/>',
+  folder: '<path d="M3 6h6l2 2h10v11H3z"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
 }).map(([name, paths]) => [name, new Html(`<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`)]));
 

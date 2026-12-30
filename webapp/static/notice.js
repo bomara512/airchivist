@@ -5,19 +5,24 @@ if (typeof module !== 'undefined') Object.assign(globalThis, require('./tag-shar
 
 let noticeTimer, inTurnQueue = Promise.resolve();
 
-/** Show a message for 6 seconds, longer while it is being pointed at. It replaces the last one,
- * and that one's Undo. `undo` may throw: then it says why, and can be tried again. */
-function say(message, undo) {
+/** Show a message, longer while it is being pointed at, with `buttons` ({ label, run }). It replaces
+ * the last one, and that one's buttons. */
+function notify(message, buttons = [], time = 6000) {
   const notice = document.getElementById('card-notice');
   const clear = () => {
     if (notice.matches(':hover, :focus-within')) noticeTimer = setTimeout(clear, 1000);
     else notice.innerHTML = '';
   };
   clearTimeout(noticeTimer);
-  notice.innerHTML = message && html`<div><span>${message}</span>${!!undo && html`<button type="button">Undo</button>`}</div>`;
+  notice.innerHTML = message && html`<div><span>${message}</span>${buttons.map(b => html`<button type="button">${b.label}</button>`)}</div>`;
   if (!message) return;
-  noticeTimer = setTimeout(clear, 6000);
-  notice.querySelector('button')?.addEventListener('click', () => inTurn(async () => {
+  noticeTimer = setTimeout(clear, time);
+  notice.querySelectorAll('button').forEach((el, i) => el.addEventListener('click', buttons[i].run, { once: true }));
+}
+
+/** Say what was done. `undo` may throw: then it says why, and can be tried again. */
+function say(message, undo) {
+  notify(message, undo ? [{ label: 'Undo', run: () => inTurn(async () => {
     try {
       await undo();
     } catch (err) {
@@ -25,7 +30,7 @@ function say(message, undo) {
       return;
     }
     say('Undone');
-  }), { once: true });
+  }) }] : []);
 }
 
 /** Run one job at a time, in the order asked, so that two quick clicks end where the last one meant. */
@@ -34,4 +39,4 @@ function inTurn(job) {
   return inTurnQueue;
 }
 
-if (typeof module !== 'undefined') module.exports = { say, inTurn };
+if (typeof module !== 'undefined') module.exports = { notify, say, inTurn };

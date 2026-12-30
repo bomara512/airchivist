@@ -6,8 +6,10 @@
  */
 'use strict';
 
-// Browsers get these from tag-shared.js, loaded before this file.
-if (typeof module !== 'undefined') Object.assign(globalThis, require('./tag-shared.js'));
+// Browsers get these from the files loaded before this one.
+if (typeof module !== 'undefined') {
+  Object.assign(globalThis, require('./tag-shared.js'), require('./notice.js'), require('./menu.js'));
+}
 
 const quoted = names => names.length === 1 ? `“${names[0]}”`
   : names.length === 2 ? `“${names[0]}” and “${names[1]}”` : count(names.length, 'YouTube tag');
@@ -30,10 +32,9 @@ function startTagPage(root, data) {
       </section>
       <section class="tag-pane" aria-label="Details"></section>
     </div>
-    <div class="action-notice" aria-live="polite"></div>
     <dialog class="tag-dialog"></dialog>`;
-  const [side, header, rowsEl, bulk, pane, notice, dialog] =
-    ['.tag-side', '.tag-list header', '.tag-rows', '.tag-bulk', '.tag-pane', '.action-notice', '.tag-dialog'].map(s => root.querySelector(s));
+  const [side, header, rowsEl, bulk, pane, dialog] =
+    ['.tag-side', '.tag-list header', '.tag-rows', '.tag-bulk', '.tag-pane', '.tag-dialog'].map(s => root.querySelector(s));
 
   const at = {};             // where we are: {box: 'unsorted'|'ignored'|'tag', tag, view}
   let rows = [];             // the list, in full; not all of it may be drawn
@@ -44,7 +45,7 @@ function startTagPage(root, data) {
   let detail = null, tagDetail = null;
   // The videos of the open YouTube tag, or else of the open Tag
   let vids = { key: null, rows: [], all: false }, vidPicks = new Set(), vidAnchor = null;
-  let paneKey = null, offered = null, allEdits = null, asking = false, dragging = null, noticeTimer, searchTimer;
+  let paneKey = null, allEdits = null, asking = false, dragging = null, searchTimer;
   const skipped = [], folded = new Set();
   // Writes go one at a time, in order. While any is waiting, what the server says about
   // the lists is already out of date, so nothing is reloaded until the last one is done.
@@ -64,19 +65,17 @@ function startTagPage(root, data) {
 
   // --- Saying things ---
 
+  /** `more` is one more button, { label, run }. Undo is this page's own, which its U key shares. */
   function say(message, canUndo = false, more = null) {
-    offered = more;
-    notice.innerHTML = html`<div><span>${message}</span>${canUndo && html`<button type="button" data-act="undo">Undo</button>`}${
-      more && html`<button type="button" data-act="offered">${more.label}</button>`}</div>`;
-    clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { notice.innerHTML = ''; }, more ? 20000 : 8000);
+    notify(message, [...(canUndo ? [{ label: 'Undo', run: undoLast }] : []),
+      ...(more ? [{ label: more.label, run: () => { notify(''); more.run(); } }] : [])], more ? 20000 : 6000);
   }
 
   /** Ask in a dialog. `submit` may throw, and then the dialog stays open and says why. */
   function ask({ title, body = '', ok, danger = false, submit, setUp }) {
     dialog.innerHTML = html`<form method="dialog"><h2>${title}</h2>${body}<p role="alert"></p>
       <div class="modal-actions"><button type="button" class="secondary-btn" data-act="cancel">Cancel</button>
-      ${ok && html`<button type="submit" class="${danger ? 'btn-delete-confirm' : 'primary-btn'}">${ok}</button>`}</div></form>`;
+      ${ok && html`<button type="submit" class="${danger ? 'danger-btn' : 'primary-btn'}">${ok}</button>`}</div></form>`;
     const form = dialog.querySelector('form'), button = form.querySelector('[type=submit]');
     form.addEventListener('submit', async e => {
       e.preventDefault();
@@ -534,6 +533,16 @@ function startTagPage(root, data) {
     }),
   });
 
+  const chooseGroup = () => {
+    const { id, name, group_id: group } = tagDetail;
+    ask({
+      title: `Move ${name} to a group`,
+      ok: 'Move',
+      body: html`<label>Group <select name="group">${groupOptions(group)}</select></label>`,
+      submit: async form => { moveTag(id, Number(form.elements.group.value) || null); },
+    });
+  };
+
   const chooseTag = (title, names) => ask({
     title,
     body: html`<div class="tag-picker-slot"></div>`,
@@ -582,12 +591,13 @@ function startTagPage(root, data) {
 
   function drawSide() {
     const { unsorted, ignored, groups, ungrouped } = data.sidebar;
+    document.querySelector('[data-count=tags]').textContent = allTags().length.toLocaleString('en-US');
     const focused = side.contains(document.activeElement) && document.activeElement.dataset;
     const box = (name, label, n) => html`<button type="button" class="tag-side-item" data-act="box" data-box="${name}"
       aria-current="${at.box === name ? 'page' : 'false'}"><span>${label}</span><span class="tag-count">${n.toLocaleString('en-US')}</span></button>`;
     side.innerHTML = html`${box('unsorted', 'Unsorted', unsorted)}${box('ignored', 'Ignored', ignored)}
       ${groups.map(g => html`<details data-group="${g.id}" ${folded.has(g.id) ? '' : html`open`}><summary><span>${g.name}</span>
-        <button type="button" class="tag-group-menu" data-act="group-menu" data-id="${g.id}" aria-label="Rename or delete ${g.name}">⋯</button></summary>
+        <button type="button" class="tag-group-menu" data-act="group-menu" data-id="${g.id}" aria-label="Rename or delete ${g.name}">•••</button></summary>
         ${g.tags.map(sideTag)}</details>`)}
       ${ungrouped.length > 0 && html`<details data-group="0" ${folded.has(0) ? '' : html`open`}><summary><span>Ungrouped</span></summary>${ungrouped.map(sideTag)}
         ${data.ai && groups.length > 0 && html`<button type="button" class="tag-side-action" data-act="suggest-groups" ${asking ? html`disabled` : ''}>Suggest groups</button>`}</details>`}
@@ -609,7 +619,7 @@ function startTagPage(root, data) {
     const box = header.querySelector('.tag-search');
     const c = tagDetail?.counts;
     header.querySelector('.tag-views').innerHTML = at.box !== 'tag'
-      ? html`<h1>${at.box === 'ignored' ? 'Ignored' : 'Unsorted'}</h1>`
+      ? html`<h2>${at.box === 'ignored' ? 'Ignored' : 'Unsorted'}</h2>`
       : html`${Object.entries(VIEWS).map(([view, label]) => html`<button type="button" data-act="view" data-view="${view}"
           aria-pressed="${at.view === view}">${label} <span class="tag-count">${c ? c[view].toLocaleString('en-US') : ''}</span></button>`)}`;
     box.placeholder = at.box === 'tag' && at.view === 'could' ? 'Search every YouTube tag' : 'Find in this list';
@@ -701,7 +711,7 @@ function startTagPage(root, data) {
     const rows = vids.key === vidKey() ? vids.rows : null;
     if (!rows?.length) { el.innerHTML = ''; return; }
     const inTag = at.box === 'tag', can = rows.filter(canPickVideo), drawn = vids.all ? rows : rows.slice(0, DRAWN_VIDEOS);
-    el.innerHTML = html`<h2>${count(rows.length, 'video')} with this ${open === null ? 'Tag' : 'YouTube tag'}</h2>
+    el.innerHTML = html`<h3>${count(rows.length, 'video')} with this ${open === null ? 'Tag' : 'YouTube tag'}</h3>
       ${can.length > 0 && html`<label class="tag-all tag-all-videos"><input type="checkbox"> Select all ${can.length.toLocaleString('en-US')}</label>`}
       <div class="tag-videos">${drawn.map((v, i) => html`<figure class="tag-video" data-v="${i}">
         ${v.thumbnail_url ? html`<img src="${v.thumbnail_url}" alt="" loading="lazy">` : html`<div class="no-thumb"></div>`}
@@ -773,7 +783,7 @@ function startTagPage(root, data) {
     if (paneKey !== key) {  // else keep the picker, which may have been typed into
       paneKey = key;
       pane.innerHTML = html`${at.box === 'tag' && html`<button type="button" class="tag-back" data-act="back">← ${tagNamed(at.tag)}</button>`}
-        <p class="tag-note"></p><h1>${open}</h1><p class="tag-effect"></p>
+        <p class="tag-note"></p><h2>${open}</h2><p class="tag-effect"></p>
         <div class="tag-choices"></div>${at.box === 'unsorted' && html`<div class="tag-picker-slot"></div>`}
         <div class="tag-pane-videos"></div><div class="tag-pane-more"></div>`;
       const slot = pane.querySelector('.tag-picker-slot');
@@ -807,7 +817,7 @@ function startTagPage(root, data) {
       buttons = '';
     }
     pane.querySelector('.tag-choices').innerHTML = html`${buttons}`;
-    pane.querySelector('.tag-pane-more').innerHTML = !d ? '' : html`${d.related.length > 0 && html`<h2>Often on the same videos</h2><p class="tag-note">${d.related.join(', ')}</p>`}`;
+    pane.querySelector('.tag-pane-more').innerHTML = !d ? '' : html`${d.related.length > 0 && html`<h3>Often on the same videos</h3><p class="tag-note">${d.related.join(', ')}</p>`}`;
     drawVideos();
   }
 
@@ -816,21 +826,23 @@ function startTagPage(root, data) {
     if (!t) { pane.innerHTML = ''; return; }
     const removed = t.edits.filter(e => e.kind === 'removed').length;
     const edits = allEdits === t.id ? t.edits : t.edits.slice(0, DRAWN_EDITS);
-    pane.innerHTML = html`<h1>${t.name}</h1>
-      <p class="tag-tag-line">${count(t.videos, 'video')} <label>in <select data-act="group" aria-label="Group">${groupOptions(t.group_id)}</select></label></p>
+    const hadKeyboard = document.activeElement?.matches('.tag-pane [data-act=menu]');
+    const group = data.sidebar.groups.find(g => g.id === t.group_id);
+    pane.innerHTML = html`<div class="tag-pane-heading"><h2>${t.name}</h2>
+        <button type="button" class="more-btn" data-act="menu" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${t.name}">•••</button></div>
+      <p class="tag-tag-line">${count(t.videos, 'video')}${group && ` · ${group.name}`}</p>
       ${t.videos === 0 && html`<p class="tag-empty-why">No video has this Tag. ${removed
         ? `You removed it from ${count(removed, 'video')} by hand, listed below. New videos can still get it.` : t.counts.included
         ? 'None of the YouTube tags it includes is on a video in your library now.'
         : `It includes only its own name, so it fills when a video arrives that YouTube tagged “${t.name}”.`}
         ${!removed && 'Include something else, or delete it if you don’t need it.'}
         ${t.counts.could > 0 && at.view !== 'could' && html`<button type="button" class="secondary-btn" data-act="view" data-view="could">See what it could include</button>`}</p>`}
-      <div class="tag-choices">${[['rename', 'Rename'], ['merge', 'Merge into…'], ['delete', 'Delete']].map(([act, label]) =>
-        html`<button type="button" class="secondary-btn" data-act="${act}">${label}</button>`)}</div>
-      ${t.edits.length > 0 && html`<h2>Changed by hand</h2><ul class="tag-edits">${edits.map(e => html`<li>
+      ${t.edits.length > 0 && html`<h3>Changed by hand</h3><ul class="tag-edits">${edits.map(e => html`<li>
         <span>${e.kind === 'added' ? 'Added to' : 'Removed from'} “${e.title || e.video_id}”</span>
         <button type="button" class="secondary-btn" data-act="clear-edit" data-video="${e.video_id}">Undo my edit</button></li>`)}</ul>
         ${edits.length < t.edits.length && html`<button type="button" class="tag-show-all" data-act="show-all-edits">Show all ${t.edits.length.toLocaleString('en-US')}</button>`}`}
       <div class="tag-pane-videos"></div>`;
+    if (hadKeyboard) pane.querySelector('[data-act=menu]').focus({ preventScroll: true });
     drawVideos();
   }
 
@@ -845,8 +857,6 @@ function startTagPage(root, data) {
 
   const picks = () => [...picked];
   const ACTIONS = {
-    undo: undoLast,
-    offered: () => { const { run } = offered; notice.innerHTML = ''; run(); },
     cancel: () => dialog.close(),
     box: el => go({ box: el.dataset.box }),
     tag: el => go({ box: 'tag', tag: Number(el.dataset.tag) }),
@@ -884,10 +894,14 @@ function startTagPage(root, data) {
     'bulk-unignore': () => unignore(picks()),
     'bulk-move': () => chooseTag(`${at.box === 'tag' ? 'Move' : 'Add'} ${quoted(picks())} to…`, picks()),
     'bulk-clear': () => { picked.clear(); drawPicks(); },
-    rename: renameTag,
-    merge: chooseMerge,
+    menu: el => openMenu(el, [
+      { label: 'Rename', icon: 'pencil', act: renameTag },
+      { label: 'Merge into…', icon: 'merge', act: chooseMerge },
+      ...(data.sidebar.groups.length ? [{ label: 'Move to group…', icon: 'folder', act: chooseGroup }] : []),
+      'line',
+      { label: 'Delete Tag', icon: 'trash', danger: true, act: deleteTag },
+    ]),
     'merge-into': el => mergeInto(Number(el.dataset.id)),
-    delete: deleteTag,
     'clear-edit': el => editVideos('forget_edits', () => 'Undid your edit', [el.dataset.video]),
     'show-all-edits': () => { allEdits = at.tag; drawTag(); },
   };
@@ -934,10 +948,6 @@ function startTagPage(root, data) {
     }
   });
 
-  on(root, 'change', e => {
-    if (e.target.dataset.act === 'group') moveTag(at.tag, Number(e.target.value) || null);
-  });
-
   on(root, 'input', e => {
     if (!e.target.matches('.tag-search')) return;
     search = e.target.value;
@@ -947,6 +957,7 @@ function startTagPage(root, data) {
 
   on(document, 'keydown', e => {
     if (dialog.open || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+    if (e.target.closest?.('[role=menu]')) return;
     const field = e.target.closest?.('input, textarea, select');
     if (field && field.type !== 'checkbox') return;
     if (e.repeat) return;  // a held key would work through rows unseen
@@ -1026,7 +1037,7 @@ function startTagPage(root, data) {
   on(window, 'beforeunload', e => { if (waiting) e.preventDefault(); });
   on(window, 'popstate', goToAddress);
   goToAddress();
-  return { stop: () => { listening.abort(); clearTimeout(noticeTimer); clearTimeout(searchTimer); } };
+  return { stop: () => { listening.abort(); clearTimeout(searchTimer); } };
 }
 
 if (typeof module === 'undefined') {
