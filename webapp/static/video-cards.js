@@ -53,7 +53,7 @@ function startVideoCards(tagNames) {
   /** The list was replaced while a card was out of it, so ask for it again. */
   function showAgain() {
     if (document.getElementById('video-container')) {
-      htmx.ajax('GET', location.pathname + location.search, { target: '#video-container' });
+      htmx.ajax('GET', location.pathname + location.search, { target: '#video-container', swap: 'outerHTML' });
     }
   }
 
@@ -62,7 +62,7 @@ function startVideoCards(tagNames) {
       title: 'Delete permanently?',
       text: `“${card.dataset.title}” will be removed from your library and cannot be restored.`,
       onConfirm: () => inTurn(async () => {
-        const response = await fetch(`${pathOf(card)}/delete`, { method: 'POST' });
+        const response = await reach(`${pathOf(card)}/delete`, { method: 'POST' });
         if (!response.ok) throw new Error('Couldn’t delete it. Try again.');
         takeOut(copiesOf(card));
         refreshCounts();

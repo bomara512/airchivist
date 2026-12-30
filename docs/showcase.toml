@@ -3,12 +3,12 @@
 #
 # `click` is a list of Playwright selectors, clicked in order before the picture is taken.
 
-also = "**Also:** search and filters, a Watch Later queue you can drag into order, a Firefox extension that saves videos and channels and marks them on YouTube, and optional AI help with sorting tags."
+also = "**Also:** search and filters, a Watch Later queue you can drag into order, a Firefox extension that saves videos and channels and marks them on YouTube, and optional AI help with sorting tags. Every page works from the keyboard."
 
 [[pictures]]
 file = "library.jpg"
 title = "Brings back what you forgot"
-text = "Twenty videos you haven't watched in a while, picked fresh each week, above a library you can search and filter."
+text = "Twenty videos from your library, picked fresh each week, above a library you can search and filter."
 page = "/"
 
 [[pictures]]

@@ -1,5 +1,6 @@
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -109,3 +110,43 @@ def test_without_playwright_it_says_what_to_install(monkeypatch, capsys):
         update_readme.main([])
     assert exc.value.code == 1
     assert ".[screenshots]" in capsys.readouterr().err
+
+
+@pytest.fixture(scope="module")
+def browser():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            chromium = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("Chromium isn't installed")
+        yield chromium
+        chromium.close()
+
+
+class TestCheckPage:
+    GOOD = """<body style="margin:0; background:#fff; color:#111; font:16px sans-serif">
+      <p>Words with <a href="#">a link</a> among them.</p>
+      <button style="width:30px; height:30px" aria-label="Close">x</button>
+      <label style="display:block; height:30px"><input type="checkbox"> Pick</label>
+      <button disabled style="color:#ccc; height:30px">Not now</button>
+      <div hidden><button></button></div>"""
+
+    def _check(self, browser, html):
+        with closing(browser.new_page(viewport={"width": 400, "height": 400})) as page:
+            page.set_content(html)
+            return update_readme.check_page(page)
+
+    def test_a_good_page(self, browser):
+        assert self._check(browser, self.GOOD) == []
+
+    @pytest.mark.parametrize("bad, problem", [
+        ('<p class="faint" style="color:#999">Hard to read</p>' * 2, "faint text (2.8 to 1): p.faint “Hard to read”"),
+        ('<div style="background:#000"><p style="color:rgb(255 255 255 / 40%)">Dim</p></div>', "faint text (3.7 to 1): p “Dim”"),
+        ('<button class="icon" style="width:30px; height:30px"></button>', "no name: button.icon"),
+        ('<input type="search" placeholder="Find" style="height:30px">', "no name: input"),
+        ('<button class="tiny" style="width:20px; height:20px; padding:0">x</button>', "small target (20 × 20): button.tiny “x”"),
+        ('<div style="width:500px">Wide</div>', "scrolls sideways"),
+    ])
+    def test_each_problem_is_reported_once(self, browser, bad, problem):
+        assert self._check(browser, self.GOOD + bad) == [problem]

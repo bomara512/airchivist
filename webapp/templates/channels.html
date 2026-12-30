@@ -6,7 +6,7 @@
       hx-get="{{ url_for('main.channels') }}"
       hx-target="#channel-container"
       hx-push-url="true"
-      hx-trigger="submit, change from:select, input changed delay:300ms from:input[name=search]">
+      hx-trigger="submit, change from:(#channel-filter-form select), input changed delay:300ms from:input[name=search]">
   <div class="search-row">
     <input type="search" name="search" class="search-box" value="{{ current_search or '' }}" placeholder="Search your channels" aria-label="Search your channels">
   </div>

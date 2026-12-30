@@ -295,6 +295,14 @@ describe('selecting', () => {
     expect(row('music').textContent).toContain('always included');
   });
 
+  test('a click beside the box ticks it, rather than opening the row', async () => {
+    await click(row('guitar').querySelector('[data-hit]'));
+    expect(row('guitar').querySelector('input').checked).toBe(true);
+    expect($('.tag-pane h2').textContent).toBe('music');
+    await click(row('guitar').querySelector('[data-hit]'));
+    expect(row('guitar').querySelector('input').checked).toBe(false);
+  });
+
   test('a shift-click selects the range between', async () => {
     await click(box('guitar'));
     await click(box('bass'), { shiftKey: true });

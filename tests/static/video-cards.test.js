@@ -163,7 +163,7 @@ test('undo after the list was replaced asks for it again', async () => {
   await choose('.video-card', 'Archive');
   $('#video-grid').innerHTML = card('b', 'list');
   await undo();
-  expect(htmx.ajax).toHaveBeenCalledWith('GET', expect.any(String), { target: '#video-container' });
+  expect(htmx.ajax).toHaveBeenCalledWith('GET', expect.any(String), { target: '#video-container', swap: 'outerHTML' });
 });
 
 test.each(['click', 'auxclick'])('opening a Rediscover card with a %s takes it away there only', async type => {
@@ -242,4 +242,14 @@ describe('Watch Later', () => {
     await tick();
     expect(posts()).toEqual([]);
   });
+});
+
+test('deleting while Airchivist is not running leaves the card and says so', async () => {
+  show(card('a', 'archived'));
+  global.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+  await choose('.video-card', 'Delete permanently');
+  confirmDelete.mock.calls[0][0].onConfirm();
+  await tick();
+  expect(ids()).toEqual(['a']);
+  expect($('#card-notice').textContent).toBe('Couldn’t reach Airchivist. Is it still running?');
 });

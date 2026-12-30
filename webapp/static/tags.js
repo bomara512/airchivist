@@ -665,7 +665,7 @@ function startTagPage(root, data) {
       : at.view === 'excluded' && !search ? 'Nothing is excluded from this Tag.' : 'Nothing here.';
     rowsEl.innerHTML = html`${drawn.map((r, i) => html`<div class="tag-row" data-i="${i}" ${canPick(r) ? html`draggable="true"` : ''}
         aria-current="${r.name === open}">
-        ${canPick(r) ? html`<input type="checkbox" aria-label="Select ${r.name}">` : html`<span></span>`}
+        ${canPick(r) ? html`<span class="tag-row-pick" data-hit><input type="checkbox" aria-label="Select ${r.name}"></span>` : html`<span></span>`}
         <span class="tag-row-text"><button type="button" class="tag-row-name" data-act="open">${r.name}</button>
           <span class="tag-count">${count(r.videos, 'video')}</span>${rowNote(r)}</span>
         ${rowAction(r)}</div>`)}
@@ -713,7 +713,7 @@ function startTagPage(root, data) {
     const inTag = at.box === 'tag', can = rows.filter(canPickVideo), drawn = vids.all ? rows : rows.slice(0, DRAWN_VIDEOS);
     el.innerHTML = html`<h3>${count(rows.length, 'video')} with this ${open === null ? 'Tag' : 'YouTube tag'}</h3>
       ${can.length > 0 && html`<label class="tag-all tag-all-videos"><input type="checkbox"> Select all ${can.length.toLocaleString('en-US')}</label>`}
-      <div class="tag-videos">${drawn.map((v, i) => html`<figure class="tag-video" data-v="${i}">
+      <div class="tag-videos">${drawn.map((v, i) => html`<figure class="tag-video" data-v="${i}" data-hit>
         ${v.thumbnail_url ? html`<img src="${v.thumbnail_url}" alt="" loading="lazy">` : html`<div class="no-thumb"></div>`}
         ${inTag && canPickVideo(v) && html`<input type="checkbox" aria-label="Select ${v.title || v.video_id}">`}
         <figcaption>${v.title || v.video_id}</figcaption>${inTag && html`<span class="tag-note">${whyText(v)}</span>`}</figure>`)}</div>
@@ -916,7 +916,13 @@ function startTagPage(root, data) {
 
   on(root, 'click', e => {
     const rowEl = e.target.closest('.tag-row'), name = rowEl ? shownRows()[rowEl.dataset.i].name : open;
-    if (e.target.matches('.tag-row input')) { pick(e.target, name, e.shiftKey); return; }
+    const near = e.target.closest('.tag-row-pick');  // the box, or close enough
+    if (near) {
+      const box = near.querySelector('input');
+      if (e.target !== box) box.checked = !box.checked;
+      pick(box, name, e.shiftKey);
+      return;
+    }
     if (e.target.matches('.tag-all-videos input')) {
       const all = vids.rows.filter(canPickVideo).map(v => v.video_id);
       vidPicks = new Set(e.target.checked ? all : []);

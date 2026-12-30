@@ -600,10 +600,12 @@ class TestRediscoverPanel:
         assert resp.text.count('data-place="rediscover"') == 4
         assert "New picks in 6 days" in resp.text
 
-    def test_nothing_to_show(self, client):
-        _run(client, "DELETE FROM videos")
-        assert '<p class="shelf-empty">Nothing to rediscover yet.</p>' in client.get("/").text
-        assert "New picks" not in client.get("/").text
+    def test_used_up_it_still_offers_new_ones(self, client):
+        client.post("/rediscover-shelf/refresh")
+        _run(client, "UPDATE rediscover_shelf SET video_ids = '[]'")
+        page = client.get("/").text
+        assert '<p class="shelf-empty">Nothing here right now.</p>' in page
+        assert "New picks in 6 days" in page and 'data-act="new-picks"' in page
 
 
 class TestApiAddExistingVideo:
@@ -1353,3 +1355,20 @@ class TestShelfWithNaiveExpiryRenders:
             conn.execute("UPDATE rediscover_shelf SET expires_at = datetime('now','+3 days')")
             conn.commit()
         assert client.get("/").status_code == 200
+
+
+@pytest.mark.parametrize("page, form", [("/", "filter-form"), ("/channels", "channel-filter-form")])
+def test_only_the_forms_own_choices_change_the_list(client, page, form):
+    """The theme choice in the left menu is a <select> too."""
+    trigger = re.search(rf'id="{form}".*?hx-trigger="(.*?)"', client.get(page).text, re.S)[1]
+    assert f"change from:(#{form} select)" in trigger
+    assert "from:select" not in trigger and "from:input[type" not in trigger
+
+
+def test_every_answer_replaces_the_video_container_itself(client, monkeypatch):
+    """The answer has the container in it, so put inside the old one it would be there twice."""
+    _run(client, "UPDATE videos SET channel_name = 'Channel ' || video_id")
+    monkeypatch.setattr("webapp.routes.PAGE_SIZE", 1)
+    page = client.get("/?group=channel&page=2").text
+    swaps = re.findall(r'hx-target="#video-container"\s+hx-swap="(\w+)', page)
+    assert len(swaps) == 3 and set(swaps) == {"outerHTML"}

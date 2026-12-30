@@ -42,7 +42,7 @@ function startChannels() {
     if (!document.getElementById('channel-top')) return;  // the Archived page
     const query = new URLSearchParams(location.search);
     query.set('part', 'top');
-    const response = await fetch(`/channels?${query}`, { headers: { 'HX-Request': 'true' } });
+    const response = await reach(`/channels?${query}`, { headers: { 'HX-Request': 'true' } });
     if (!response.ok) throw new Error('Couldn’t update the page. Try reloading it.');
     const fresh = document.createElement('template');
     fresh.innerHTML = await response.text();
@@ -171,7 +171,7 @@ function startChannels() {
     if (!e.target.closest('[data-act=refresh]')) return;
     inTurn(async () => {
       say('');  // what it would undo is about to leave
-      const response = await fetch('/channels/explore/refresh', { method: 'POST' });
+      const response = await reach('/channels/explore/refresh', { method: 'POST' });
       if (!response.ok) throw new Error('Couldn’t show others. Try again.');
       await reloadTop({ first: 0 });
       document.querySelector('#channel-top [data-act=refresh]')?.focus();

@@ -700,8 +700,8 @@ class TestRefreshVideoDoesNotBlankAbsentFields:
     stream or scheduled premiere, `yt_view_count` is None when the uploader hides
     counts, and `channel_name` comes from `info.get("uploader")`, which yt-dlp has
     drifted on across versions and player clients. `channel_name` is the dangerous
-    one — the channel select, /channels, group-by-channel and get_stats all key on
-    it, so a blanked value drops the row out of its channel silently.
+    one — the channel select, /channels and group-by-channel all key on it, so a
+    blanked value drops the row out of its channel silently.
     """
 
     _STORED = dict(

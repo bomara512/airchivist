@@ -15,13 +15,13 @@
   {% if total_pages > 1 %}
   <nav class="pagination">
     {% if prev_url %}
-    <a href="{{ prev_url }}" class="page-btn" hx-get="{{ prev_url }}" hx-target="#video-container" hx-swap="innerHTML show:window:top" hx-push-url="true">&laquo; Prev</a>
+    <a href="{{ prev_url }}" class="page-btn" hx-get="{{ prev_url }}" hx-target="#video-container" hx-swap="outerHTML show:window:top" hx-push-url="true">&laquo; Prev</a>
     {% else %}
     <span class="page-btn page-btn--disabled">&laquo; Prev</span>
     {% endif %}
     <span class="page-info">{{ page }} / {{ total_pages }}</span>
     {% if next_url %}
-    <a href="{{ next_url }}" class="page-btn" hx-get="{{ next_url }}" hx-target="#video-container" hx-swap="innerHTML show:window:top" hx-push-url="true">Next &raquo;</a>
+    <a href="{{ next_url }}" class="page-btn" hx-get="{{ next_url }}" hx-target="#video-container" hx-swap="outerHTML show:window:top" hx-push-url="true">Next &raquo;</a>
     {% else %}
     <span class="page-btn page-btn--disabled">Next &raquo;</span>
     {% endif %}

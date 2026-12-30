@@ -10,7 +10,7 @@
     <button type="button" class="shelf-arrow shelf-arrow--back" aria-label="Previous in {{ heading }}" hidden>‹</button>
     <div class="shelf-viewport"><div class="shelf-track">{{ caller("cards") }}</div></div>
     <button type="button" class="shelf-arrow shelf-arrow--next" aria-label="Next in {{ heading }}" hidden>›</button>
-    <p class="shelf-empty"{% if not empty %} hidden{% endif %}>Nothing to {{ heading | lower }} yet.</p>
+    <p class="shelf-empty"{% if not empty %} hidden{% endif %}>Nothing here right now.</p>
   </div>
 </section>
 {% endmacro %}

@@ -278,3 +278,10 @@ test('a filter button turns on, asks again, and is sent only while on', async ()
   await click(filter);
   expect(sent()).toEqual({});
 });
+
+test('showing others while Airchivist is not running says so', async () => {
+  show({ top: card('UCa', 'explore') });
+  fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+  await click($('[data-act=refresh]'));
+  expect($('#card-notice').textContent).toBe('Couldn’t reach Airchivist. Is it still running?');
+});

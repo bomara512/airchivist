@@ -2,6 +2,23 @@
 
 A personal archive of YouTube videos and channels, organized with tags chosen by the user.
 
+## Videos
+
+**Saved**:
+When the user first kept a video or Channel: the date of its original bookmark, if there was one.
+_Avoid_: Added, found
+
+**Opened**:
+A video the user has gone to on YouTube from Airchivist. Airchivist can't know whether it was watched.
+_Avoid_: Watched, viewed
+
+**Rediscover**:
+The videos Airchivist currently puts forward for another look.
+_Avoid_: Suggestions, Explore (that is for Channels)
+
+**Watch Later**:
+The user's own ordered queue of videos to watch, separate from YouTube's list of the same name.
+
 ## Channels
 
 **Channel**:

@@ -32,7 +32,7 @@
       hx-target="#video-container"
       hx-swap="outerHTML"
       hx-push-url="true"
-      hx-trigger="submit, change from:select, change from:input[type=radio], input changed delay:300ms from:input[name=search]">
+      hx-trigger="submit, change from:(#filter-form select), change from:(#filter-form input[type=radio]), input changed delay:300ms from:input[name=search]">
   {% if filters.favorites_only %}<input type="hidden" name="favorites" value="1">{% endif %}
   <div class="search-row">
     <input type="search" name="search" class="search-box" value="{{ filters.search or '' }}" placeholder="Search your videos" aria-label="Search your videos">

@@ -376,6 +376,8 @@ When a change alters a page shown in the README (`docs/showcase.toml` lists them
 - Edit the words in `docs/showcase.toml`, never in the README. It is a short showcase, so a new feature usually
   belongs in the feature sheet instead.
 - A new page goes in `REVIEW_PAGES` in the script; a test fails until it does.
+- After changing how a page looks, also run it with `--review FOLDER`. It fails on faint text, controls without a
+  name and targets under 24 pixels, in both themes, which are hard to see by eye.
 
 ## Keep the feature sheet current
 

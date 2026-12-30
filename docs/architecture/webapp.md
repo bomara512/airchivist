@@ -625,6 +625,11 @@ Sample Tags include YouTube tags, as real ones do, so the tag page has something
 `docs/showcase.toml`. It seeds Python's random numbers so Rediscover picks the same videos each run, and saves nothing
 unless every page and image loaded. It isn't run on GitHub, because a person should look at the pictures first.
 
+With `--review FOLDER` it instead saves every page in both themes at two widths, and `check_page` lists text under 4.5 to 1
+contrast, controls without a name, targets under 24 pixels, and sideways scrolling. It fails if it finds any, except sideways
+scrolling at phone width. Links within a sentence are exempt from the size rule. A `data-hit` attribute marks an area whose
+clicks a script passes on to the control inside it, so the whole area counts as the target.
+
 `demo.sh` at the project root wraps this into a one-command path: seed `demo.db` if it
 doesn't already exist, then run `airchivist-web --db demo.db --port 8080` (re-running it after
 the first seed skips straight to starting the server). `demo.db` is explicitly gitignored

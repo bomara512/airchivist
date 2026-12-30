@@ -9,20 +9,27 @@ const html = (parts, ...values) => new Html(parts.reduce((out, p, i) => out + to
 
 const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 
-async function request(path, body) {
-  const unreachable = 'Couldn’t reach Airchivist. Is it still running?';
-  let response, data = {};
+const UNREACHABLE = 'Couldn’t reach Airchivist. Is it still running?';
+
+/** `fetch`, with words for the user if there is no answer. The browser's own differ and don't help. */
+async function reach(path, options = {}) {
   try {
-    response = await fetch(path, body === undefined ? {} : {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
+    return await fetch(path, options);
   } catch {
-    throw new Error(unreachable);
+    throw new Error(UNREACHABLE);
   }
+}
+
+/** Ask for JSON, or send `body` as JSON. */
+async function request(path, body) {
+  const response = await reach(path, body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  let data = {};
   try {
     if (response.status !== 204) data = await response.json();
   } catch {
-    if (response.ok) throw new Error(unreachable);
+    if (response.ok) throw new Error(UNREACHABLE);
   }
   if (!response.ok) throw Object.assign(new Error(data.error || 'Something went wrong'), { status: response.status, data });
   return data;
@@ -76,4 +83,4 @@ function tagPicker(slot, { tags, placeholder, onPick, onCreate }) {
   list.addEventListener('click', e => choose(options[e.target.closest('li')?.dataset.i]));
 }
 
-if (typeof module !== 'undefined') module.exports = { Html, html, count, request, tagPicker };
+if (typeof module !== 'undefined') module.exports = { Html, html, count, reach, request, tagPicker };

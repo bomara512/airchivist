@@ -103,6 +103,8 @@ Items identified in the 2026-06-07 architectural review. Completed items are str
 - [ ] Proper migrations table — replace the ALTER TABLE wrapped in try/except with a tracked migration history. Pairs with unifying the two persistence layers (`crawler.Datastore` vs `webapp/db/*`), deliberately deferred out of the 2026-09-24 code-quality plan — see that spec's "Out of scope" section for the full knot
 - [ ] Background processing for blocking operations — `fetch_metadata` (yt-dlp, ~2–5s) and LLM calls (~3–10s) both block a Flask worker thread synchronously
 
+- [ ] Phone support, the second phase of the new look (first phase done 2026-12-29). Pages already fit a phone without scrolling sideways; still to do: a menu that takes less room, dragging and right-click replaced for touch, and reaching Airchivist from the phone at all, since it answers only on the computer it runs on (see `plan-production.md`)
+- [ ] Rethink the Tags page — it got the new look's colors, menu and messages on 2026-12-29, but kept its three columns and way of working. The user finds it needs work but doesn't yet know what
 - [ ] Work in every browser, not just Firefox (asked for 2026-12-29). Checked that day:
   - **Extension: most of the work.** It is a Manifest V2 add-on using `browser.*` and `browser_action`; Chrome, Edge and Brave need Manifest V3, a service worker and `chrome.*`, and don't take an SVG icon. Safari also needs an Xcode wrapper and has no bookmarks API, so "add a browser bookmark" would have to be optional there.
   - **Web app: one line.** `webapp/callers.py` accepts only `moz-extension://` addresses, so any other browser's extension is refused.

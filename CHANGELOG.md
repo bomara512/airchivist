@@ -6,6 +6,25 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ## 2026-12-29
 
+### feat: accessibility check, and the pictures and words for the new look
+
+Last step of the new look. `scripts/update_readme.py --review` now also checks every page, in both themes and two widths, for
+faint text, controls without a name, small targets and sideways scrolling, and fails if it finds any.
+
+- Pro: it found links and buttons under 24 pixels high on most pages. They now reach past their text, so the pages look almost the same.
+- Pro: a click just beside a tag's checkbox ticks it, instead of opening the tag.
+- Con: it is not a full accessibility check. It can't tell whether a name makes sense or how a page sounds in a screen reader.
+- Con: its tests are skipped on GitHub, which has no browser for them.
+
+### fix: what the review of the new look found
+
+- Rediscover kept no button for new picks once all twenty were used up and the page was reloaded, for up to a week.
+- With Airchivist stopped, deleting, "get new ones now" and "show others" showed the browser's own error, and Edit tags left an
+  empty panel open. All now say that Airchivist can't be reached.
+- Changing the theme on the library or Channels page also reloaded the list and took an extra press of Back.
+- Undo after the list had changed, and Previous and Next in grouped lists, put the list inside a copy of itself. Nothing showed.
+- Con: an address with a "saved within" the page never offered, such as 14 days, is refused; it used to work if typed by hand.
+
 ### feat: tags page in the new look
 
 Sixth step of the new look. The columns, dragging, shortcuts and AI suggestions are unchanged; the page's design is to be

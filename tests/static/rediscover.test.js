@@ -63,3 +63,18 @@ test('it follows a card that goes', () => {
   document.dispatchEvent(new Event('cards-changed'));
   expect($('.shelf-place').textContent).toBe('1 of 2');
 });
+
+test('while Airchivist is not running it says so', async () => {
+  fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+  $('[data-act=new-picks]').click();
+  await tick();
+  expect($('.shelf-track').textContent).toBe('abc');
+  expect($('#card-notice').textContent).toBe('Couldn’t reach Airchivist. Is it still running?');
+});
+
+test('with nothing to pick from it says so', async () => {
+  answer = { ok: true, text: async () => panel() };
+  $('[data-act=new-picks]').click();
+  await tick();
+  expect($('#card-notice').textContent).toBe('No other videos to pick from');
+});

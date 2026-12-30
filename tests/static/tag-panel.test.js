@@ -118,3 +118,11 @@ test('a click elsewhere closes it', async () => {
   document.body.click();
   expect($('.tag-panel')).toBeNull();
 });
+
+test('while Airchivist is not running no empty panel is left', async () => {
+  document.querySelectorAll('[data-act=tags]')[0].click();  // closes it
+  fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+  await press($('[data-act=tags]'));
+  expect($('.tag-panel')).toBe(null);
+  expect($('#card-notice').textContent).toBe('Couldn’t reach Airchivist. Is it still running?');
+});

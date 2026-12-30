@@ -94,6 +94,7 @@ async function openTagPanel(anchor, { videoId, title, tagNames, show, back }) {
   try {
     await draw();
   } catch (err) {
+    if (panel.isConnected) close(true);  // empty, it would look as if the video had no tags
     say(err.message);
   }
 }
