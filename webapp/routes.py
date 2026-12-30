@@ -300,6 +300,12 @@ def api_channel_delete(channel):
     return {"status": ApiStatus.REMOVED}
 
 
+@bp.route("/counts")
+def counts():
+    """For the left menu, after something on the page changed."""
+    return jsonify(_db.get_counts(g.db))
+
+
 @bp.route("/install")
 def install():
     return render_template("install.html")
@@ -311,7 +317,6 @@ def watch_later():
     return render_template(
         "watch-later.html",
         queue=queue,
-        queue_count=len(queue),
     )
 
 

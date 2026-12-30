@@ -1,14 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Airchivist — Watch Later ({{ queue_count }}){% endblock %}
+{% block title %}Watch Later — Airchivist{% endblock %}
+{% block heading %}Watch Later{% endblock %}
 
 {% block content %}
-<div class="page-header">
-  <h1>Watch Later <span class="count-badge">{{ queue_count }}</span></h1>
-  {% if not queue %}
-  <p class="queue-desc empty">Your queue is empty</p>
-  {% endif %}
-</div>
-
 {% if queue %}
 <div class="watch-later-list">
   {% for video in queue %}
@@ -18,8 +12,6 @@
   {% endfor %}
 </div>
 {% else %}
-<div class="empty-queue">
-  <p>Nothing in your queue yet. Add videos from the library or rediscover shelf.</p>
-</div>
+<p class="empty-state">Nothing in your queue yet. Add videos from the library or from Rediscover.</p>
 {% endif %}
 {% endblock %}

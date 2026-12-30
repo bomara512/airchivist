@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from bs4 import BeautifulSoup
 
 from crawler.models import ChannelMetadata, FetchStatus, VideoMetadata
 
@@ -302,14 +303,29 @@ class TestHiddenPage:
         resp = client.get("/hidden")
         assert b"Guitar Lesson 1" not in resp.data
 
-    def test_nav_hidden_link_appears(self, client):
-        client.post("/videos/aaaaaaaaaa1/hide")
-        resp = client.get("/")
-        assert b'nav-hidden' in resp.data
 
-    def test_nav_hidden_link_absent_when_none(self, client):
-        resp = client.get("/")
-        assert b"Archived" not in resp.data
+class TestLeftMenu:
+    @pytest.mark.parametrize("address, current", [
+        ("/", "Library"), ("/?tag=guitar", "Library"), ("/?channel=GuitarChannel", "Library"),
+        ("/?favorites=1", "Favorites"), ("/watch-later", "Watch Later"),
+        ("/channels", "Channels"), ("/tags", "Tags"),
+        ("/hidden", "Archived"), ("/channels/archived", "Archived"), ("/install", "Bookmarklet"),
+    ])
+    def test_every_page_says_where_you_are(self, client, address, current):
+        page = BeautifulSoup(client.get(address).text, "html.parser")
+        assert page.html["lang"] == "en"
+        assert len(page.find_all("h1")) == 1
+        [link] = page.select('nav [aria-current="page"]')
+        assert link.find(string=True).strip() == current
+        assert page.select_one("a.skip-link")["href"] == "#main" and page.select_one("main#main")
+
+    def test_counts(self, client):
+        client.post("/api/favorite/add", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
+        counts = client.get("/counts").json
+        assert counts["favorites"] == 1 and counts["videos"] == 4
+        page = BeautifulSoup(client.get("/").text, "html.parser")
+        assert {el["data-count"]: int(el.text) for el in page.select("nav [data-count]")} == {
+            k: v for k, v in counts.items() if k != "videos"}
 
 
 class TestFetchStatusRouteFilter:
@@ -692,7 +708,7 @@ class TestWatchLaterPage:
 
     def test_empty_queue_message(self, client):
         resp = client.get("/watch-later")
-        assert b"Your queue is empty" in resp.data
+        assert b"Nothing in your queue yet" in resp.data
 
     def test_shows_queued_videos(self, client):
         client.post("/api/watch-later/add", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
@@ -700,10 +716,10 @@ class TestWatchLaterPage:
         assert resp.status_code == 200
         assert b"Guitar Lesson 1" in resp.data
 
-    def test_queue_count_in_title(self, client):
+    def test_queue_count_in_menu(self, client):
         client.post("/api/watch-later/add", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
         resp = client.get("/watch-later")
-        assert b"Watch Later (1)" in resp.data
+        assert b'data-count="watch_later">1<' in resp.data
 
 
 class TestApiWatchLaterAdd:
@@ -737,7 +753,7 @@ class TestApiWatchLaterRemove:
         client.post("/api/watch-later/remove", json={"url": "https://www.youtube.com/watch?v=aaaaaaaaaa1"})
         resp = client.get("/watch-later")
         assert b"Guitar Lesson 1" not in resp.data
-        assert b"Your queue is empty" in resp.data
+        assert b"Nothing in your queue yet" in resp.data
 
 
 class TestApiWatchLaterStatus:

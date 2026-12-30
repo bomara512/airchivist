@@ -105,3 +105,4 @@ Items identified in the 2026-06-07 architectural review. Completed items are str
 ### Lowest priority
 
 - [ ] Decide whether the extension should recognize Shorts and embed video addresses — the three copies of the video-ID pattern differ: `crawler/models.py` accepts `watch?v=`, `youtu.be/`, `/embed/` and `/shorts/`; `popup.js` only `v=` and `youtu.be/`; `content.js` only `?v=`/`&v=`. So the popup says "Not a YouTube video" on a Shorts page the server would accept. Found 2026-12-10 while syncing the channel pattern. Making them match changes behavior, so it needs a decision; once made, give it the same drift test as `YT_CHANNEL_RE`
+- [ ] Rethink the bookmarklet link and the theme choice at the bottom of the left menu

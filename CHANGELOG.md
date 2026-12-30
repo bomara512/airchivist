@@ -6,6 +6,16 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ## 2026-12-29
 
+### feat: new colors, a left menu and page starts
+
+First step of the new look (`docs/superpowers/specs/2026-12-29-new-look-design.md`).
+
+- Pro: every page says where you are, and Favorites and Archived are one click away with their counts.
+- Pro: gray text is readable in both themes, and a test keeps it so.
+- Pro: each color is written once instead of three times.
+- Con: `light-dark()` needs Firefox 120 or Chrome 123, both from before mid-2024.
+- Con: the menu takes 224 pixels of width from the pictures.
+
 ### feat: one command rebuilds the README's features and pictures
 
 `python scripts/update_readme.py` photographs the sample library and rewrites the section from

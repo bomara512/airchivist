@@ -52,7 +52,7 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 | File | Responsibility |
 |---|---|
 | `__init__.py` | Re-exports public API from all submodules |
-| `videos.py` | Video CRUD, filtering, pagination, stats |
+| `videos.py` | Video CRUD, filtering, pagination, menu counts |
 | `tags.py` | Tags and YouTube tags: create, delete, merge, hand edits, lookups |
 | `tag_actions.py` | Every change the tag page makes, each with its undo |
 | `tag_page.py` | What the tag page and card menus read |
@@ -391,27 +391,19 @@ the forced `tool_choice`, and the "did it actually call the tool" check.
 
 ## UI Design
 
-### Theme (Dark / Light / System)
+### Page frame, colors and type
 
-`webapp/static/style.css` opens with a `:root` block of CSS custom properties (`--bg`, `--bg-elevated`, `--bg-recessed`, `--border`, `--border-input`, `--text`, `--text-muted`, `--text-subtle`, `--hover-border`, `--pill-bg`, `--pill-text`, `--thumb-placeholder`, `--accent`, `--accent-hover`, `--accent-on-page`, `--card-shadow`) holding the dark-theme values — these are the app's original, unchanged colors. A light palette overrides the same tokens twice: once inside `@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { ... } }` (applies only when the OS prefers light AND the user hasn't explicitly forced dark), and once in `:root[data-theme="light"] { ... }` (forces light regardless of OS). No `data-theme` attribute present = "System" — the media query alone decides.
+`base.html` gives every page a left menu, one `<h1>` (the `heading` block, which the page title reuses) and a skip link. Below 800 pixels the menu sits on top. The Tags page hides its `<h1>` visually, because its columns carry their own headings.
 
-The toggle lives in `base.html`'s header nav as `#theme-toggle-btn` (`.theme-toggle-btn`, an icon-only button styled to match the toolbar's other bordered controls). Its script cycles System → Light → Dark → System on click, storing the explicit choice (`"light"` or `"dark"`) in `localStorage['theme']` or removing that key entirely for "System". The icon (◐ / ☀ / ☾) and `title` tooltip reflect the current *setting*, not necessarily the rendered appearance. A second, separate inline `<script>` sits in `<head>` — before the stylesheet `<link>`, and deliberately *not* `defer`red like the app's other scripts — that reads `localStorage` and sets `data-theme` on `<html>` synchronously before first paint; without it, a user who chose "Light" would see a flash of the dark theme on every full page load, since the preference lives client-side only and the server has no way to know it when rendering the initial HTML.
-
-**Scope of the color-token conversion**: only colors that recur across the whole app (page/card/input backgrounds, the 4-step text-gray hierarchy, borders, tag/pool pills, thumbnail placeholders, and the two reds used for outlines and errors on the page background) were converted to tokens — roughly a dozen distinct values that, because they're reused identically everywhere, end up giving every page (main list, tags admin, channels, watch-later, hidden, modals) a working light theme even though only the main list/header/video-card area was explicitly mocked up and approved before implementing. Deliberately left as literal, theme-invariant colors: the accent red button background/hover (`#cc0000`/`#ee0000` — already has enough contrast on both a near-black and a white background, so no light-mode variant is needed), white text-on-colored-background (`#fff` on red buttons or black thumbnail overlays), the black `rgba(0,0,0,…)` thumbnail/modal overlays (sit on photos or a fixed backdrop, not the page background), and every one-off status/decorative color — the favorite-star gold (`#f5c518`), watched green (`#4caf50`), `nav-hidden` orange, and the card menus' dark popup colors. These are self-contained (each sets its own background *and* foreground together) so they render fine on either theme as-is, but their contrast was not individually re-verified against a light background — a known gap, not an oversight, should any of them read poorly in light mode later.
-
-### Type Scale (Font Size / Weight Tokens)
-
-`:root` also defines a type scale: `--font-size-2xs` (0.7rem), `--font-size-xs` (0.75rem), `--font-size-sm` (0.85rem), `--font-size-base` (1rem), `--font-size-lg` (1.1rem), and `--font-weight-normal`/`--font-weight-semibold`/`--font-weight-bold` (400/600/700). These don't vary between light and dark, so they're defined once in the base `:root` block, not repeated in the theme overrides.
-
-The stylesheet previously had 15 distinct font-size literals used inconsistently for the same visual role — e.g. `.video-channel` at `0.85rem` sat directly above `.video-meta` at `0.8rem` on the same card, and small buttons were variously `0.8rem`/`0.85rem`/`0.9rem` with no discernible pattern across `.reset-btn`/`.secondary-btn`/`.btn-restore`. `--font-size-sm` (0.85rem) absorbs the five near-duplicate values that were all really the same "secondary/meta text" role (`0.8`, `0.82`, `0.85`, `0.875`, `0.9rem` — about 50 of the file's ~80 font-size declarations); `--font-size-xs` absorbs `0.75`/`0.78rem`; `--font-size-base` absorbs `0.95`/`1`/`1.05rem`. The concrete bug this caught: the header nav's own secondary links weren't consistent with each other — "Tags"/"Channels"/"Watch Later" were inline-styled at `0.9rem` while "Archived"/"Install bookmarklet" used their own classes at `0.85rem`. Fixed by giving all five a shared `.nav-link-secondary` class (`webapp/templates/base.html`); `.nav-hidden`/`.nav-install` now only carry their color override.
-
-**Left as literal, not tokenized**: the handful of icon-glyph sizes (`.theme-toggle-btn` and `.shelf-icon-btn` at `1rem`, `.shelf-header h2::before`'s caret at `1.3em`, `.carousel-arrow` at `1.4rem`) — these size a single Unicode character used as a button icon, not reading text, so folding them into the type scale risked visually breaking icon proportions for no consistency benefit (nothing else shares their role).
-
-See "Use design tokens for colors, font sizes, and font weights" in `CLAUDE.md` for the standing rule this establishes going forward.
+- **Counts in the menu** come from `get_counts`: each is what its page lists, so a favorite that can't be watched isn't counted. After a change, `refreshCounts()` in `page.js` asks `GET /counts` for them. A failure there is silent, since the next page load corrects it.
+- **Colors** are tokens in `:root`, each written once as `light-dark(light, dark)`. The theme select sets `data-theme` on `<html>`, which only changes `color-scheme`. "System" removes it. A small script in `<head>` applies the stored choice before anything is drawn, so a dark page doesn't flash white.
+- **Blue** (`--accent`) is for selections, links and the main button; **red** (`--danger`) only for deleting. `--panel` is behind Rediscover and Explore.
+- `tests/webapp/test_style.py` fails on text with contrast under 4.5 to 1 in either theme, on a literal color, font size or weight outside `:root`, and on an unused or missing token. A deliberate literal ends in `/* fixed: <reason> */`: badges on pictures, and characters used as icons.
+- **Deleting** asks first in a native `<dialog>`, which keeps the keyboard inside, closes on Escape and returns focus by itself.
 
 ### Tag Pill Consistency
 
-`.tag-pill`, on video cards, is the only pill: `--pill-bg`, `--pill-text`, `--font-size-xs`. The tag page lists rows instead of pills, because each needs a checkbox, a count and an action.
+`.tag-pill`, on video cards, is the only pill: `--accent-soft`, `--accent`, `--font-size-sm`. The tag page lists rows instead of pills, because each needs a checkbox, a count and an action.
 
 ### Main View (`index.html`)
 

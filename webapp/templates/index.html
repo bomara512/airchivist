@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Airchivist — {{ stats.total_videos }} videos{% endblock %}
+{% block title %}{{ self.heading() }} — Airchivist{% endblock %}
+{% block heading %}{{ "Favorites" if request.args.get("favorites") == "1" else "Library" }}{% endblock %}
 
 {% block content %}
 

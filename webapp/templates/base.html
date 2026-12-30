@@ -16,77 +16,49 @@
   <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
 </head>
 <body>
-  <header>
-    <nav>
-      <a href="{{ url_for('main.index') }}">Airchivist</a>
-      {% if stats is defined %}
-      <span class="nav-stats">{{ stats.total_videos }} videos &middot; {{ stats.total_channels }} channels</span>
-      {% endif %}
-      <a href="{{ url_for('tags.page') }}" class="nav-link-secondary">Tags</a>
-      <a href="{{ url_for('main.channels') }}" class="nav-link-secondary">Channels</a>
-      <a href="{{ url_for('main.watch_later') }}" class="nav-link-secondary">Watch Later</a>
-      {% if stats is defined and stats.hidden_count %}
-      <a href="{{ url_for('main.hidden') }}" class="nav-link-secondary nav-hidden">Archived</a>
-      {% endif %}
-      <a href="{{ url_for('main.install') }}" class="nav-link-secondary nav-install">Install bookmarklet</a>
-      <button type="button" id="theme-toggle-btn" class="theme-toggle-btn"></button>
-    </nav>
-  </header>
-  <main>
+  <a href="#main" class="skip-link">Skip to {{ self.heading() | striptags | lower }}</a>
+  <nav class="main-menu" aria-label="Main">
+    <a href="{{ url_for('main.index') }}" class="app-name" tabindex="-1" aria-hidden="true">Airchivist</a>
+    {% set here = "favorites" if request.endpoint == "main.index" and request.args.get("favorites") == "1" else request.endpoint %}
+    {% for name, address, count, pages in [
+      ("Library", url_for("main.index"), None, ["main.index"]),
+      ("Favorites", url_for("main.index", favorites=1), "favorites", ["favorites"]),
+      ("Watch Later", url_for("main.watch_later"), "watch_later", ["main.watch_later"]),
+      ("Channels", url_for("main.channels"), "channels", ["main.channels"]),
+      ("Tags", url_for("tags.page"), "tags", ["tags.page"]),
+      ("Archived", url_for("main.hidden"), "archived", ["main.hidden", "main.channels_archived"]),
+    ] %}
+    <a href="{{ address }}" class="main-menu-item"{% if here in pages %} aria-current="page"{% endif %}>{{ name }}
+      {% if count %}<span class="main-menu-count" data-count="{{ count }}">{{ counts.get(count, 0) }}</span>{% endif %}</a>
+    {% endfor %}
+    <div class="main-menu-foot">
+      <a href="{{ url_for('main.install') }}" class="main-menu-item"{% if here == "main.install" %} aria-current="page"{% endif %}>Bookmarklet</a>
+      <label class="main-menu-theme">Theme
+        <select id="theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </div>
+  </nav>
+  <main id="main" tabindex="-1">
     {% if not own_address %}
     <p class="page-notice">You opened Airchivist as {{ host_name }}, so it can't save changes. Open it at localhost, or start it with --host {{ host_name }}.</p>
     {% endif %}
+    <h1 class="page-title">{% block heading %}{% endblock %}</h1>
     {% block content %}{% endblock %}
   </main>
 
-  <script>
-    (function () {
-      var STATES = ['system', 'light', 'dark'];
-      var ICONS = { system: '◐', light: '☀', dark: '☾' };
-      var LABELS = { system: 'System', light: 'Light', dark: 'Dark' };
-      var btn = document.getElementById('theme-toggle-btn');
-
-      function current() {
-        var t = localStorage.getItem('theme');
-        return (t === 'light' || t === 'dark') ? t : 'system';
-      }
-
-      function render(state) {
-        btn.textContent = ICONS[state];
-        btn.title = 'Theme: ' + LABELS[state] + ' (click to change)';
-      }
-
-      function apply(state) {
-        if (state === 'system') {
-          delete document.documentElement.dataset.theme;
-          localStorage.removeItem('theme');
-        } else {
-          document.documentElement.dataset.theme = state;
-          localStorage.setItem('theme', state);
-        }
-        render(state);
-      }
-
-      render(current());
-
-      btn.addEventListener('click', function () {
-        var next = STATES[(STATES.indexOf(current()) + 1) % STATES.length];
-        apply(next);
-      });
-    })();
-  </script>
-
-  <!-- Delete confirmation modal -->
-  <div id="delete-modal" class="modal-overlay" aria-hidden="true">
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
-      <h3 id="delete-modal-title">Delete permanently?</h3>
-      <p id="delete-modal-text"></p>
-      <div class="modal-actions">
-        <button id="delete-modal-cancel" class="secondary-btn">Cancel</button>
-        <button id="delete-modal-confirm" class="btn-delete-confirm">Delete permanently</button>
-      </div>
+  <dialog id="delete-dialog" class="dialog" aria-labelledby="delete-dialog-title">
+    <h2 id="delete-dialog-title"></h2>
+    <p></p>
+    <div class="modal-actions">
+      <button type="button" class="secondary-btn" value="cancel">Cancel</button>
+      <button type="button" class="danger-btn" value="delete">Delete permanently</button>
     </div>
-  </div>
+  </dialog>
+  <script src="{{ url_for('static', filename='page.js') }}"></script>
 
   <!-- Menus on video cards (shared across all pages); see card-menus.js -->
   <div id="tag-pill-menu" class="context-menu">
@@ -138,7 +110,7 @@
             document.querySelectorAll('.queue-position-badge').forEach(function (badge, idx) {
               badge.textContent = idx + 1;
             });
-            var countEl = document.querySelector('.count-badge');
+            var countEl = document.querySelector('.main-menu [data-count=watch_later]');
             if (countEl) {
               var remaining = document.querySelectorAll('.watch-later-list .video-card').length;
               countEl.textContent = remaining;
@@ -156,26 +128,6 @@
       fadeOutShelfCards(videoId);
     });
 
-    // Delete confirmation modal
-    var deleteModal = document.getElementById('delete-modal');
-    var onDeleteConfirmed = null;
-
-    // Also used by channels.js
-    window.confirmDelete = function (ask) {
-      onDeleteConfirmed = ask.onConfirm;
-      document.getElementById('delete-modal-title').textContent = ask.title;
-      document.getElementById('delete-modal-text').textContent = ask.text;
-      deleteModal.setAttribute('aria-hidden', 'false');
-      deleteModal.classList.add('modal-open');
-      document.getElementById('delete-modal-confirm').focus();
-    };
-
-    function closeDeleteModal() {
-      deleteModal.setAttribute('aria-hidden', 'true');
-      deleteModal.classList.remove('modal-open');
-      onDeleteConfirmed = null;
-    }
-
     document.addEventListener('submit', function (e) {
       var form = e.target.closest('form[data-confirm-delete]');
       if (!form) return;
@@ -185,21 +137,6 @@
         text: 'This video will be removed from your library and cannot be restored.',
         onConfirm: function () { form.submit(); }
       });
-    });
-
-    document.getElementById('delete-modal-confirm').addEventListener('click', function () {
-      if (onDeleteConfirmed) onDeleteConfirmed();
-      closeDeleteModal();
-    });
-
-    document.getElementById('delete-modal-cancel').addEventListener('click', closeDeleteModal);
-
-    deleteModal.addEventListener('click', function (e) {
-      if (e.target === deleteModal) closeDeleteModal();
-    });
-
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && deleteModal.classList.contains('modal-open')) closeDeleteModal();
     });
 
     // Favorite toggle button — update all cards with same video_id (handles carousel clones)

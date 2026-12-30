@@ -7,6 +7,7 @@ from crawler.models import ChannelMetadata
 from webapp.db import (
     add_alias,
     add_canonical_to_group,
+    add_to_watch_later,
     add_video_tag,
     archive_channel,
     collapse_case_variants,
@@ -24,7 +25,7 @@ from webapp.db import (
     get_canonical_tags_for_video,
     get_channel,
     get_channels_page,
-    get_stats,
+    get_counts,
     get_tag_groups,
     get_tag_names,
     get_tags_for_video,
@@ -33,6 +34,7 @@ from webapp.db import (
     get_video_by_id,
     get_video_channel_names,
     get_videos_status_batch,
+    hide_video,
     init_webapp_tables,
     link_youtube_tag,
     merge_tags,
@@ -41,6 +43,7 @@ from webapp.db import (
     remove_video_tag,
     restore_channel,
     set_channel_favorite,
+    set_favorite,
     set_watched,
     upsert_channel,
 )
@@ -359,32 +362,19 @@ class TestGetTagsForVideo:
         assert get_tags_for_video(db_conn, "aaaaaaaaaa5") == []
 
 
-class TestGetStats:
-    def test_returns_total_videos(self, db_conn):
-        # counts only fetch_status='ok' AND is_hidden=0 (seed: 4 ok, 1 error)
-        stats = get_stats(db_conn)
-        assert stats["total_videos"] == 4
-
-    def test_returns_total_channels(self, db_conn):
-        assert get_stats(db_conn)["total_channels"] == 0  # saving videos adds none
+class TestGetCounts:
+    def test_counts_what_each_page_lists(self, db_conn):
+        set_favorite(db_conn, "aaaaaaaaaa1", True)
+        set_favorite(db_conn, "aaaaaaaaaa2", True)
+        hide_video(db_conn, "aaaaaaaaaa2")
+        set_favorite(db_conn, "aaaaaaaaaa5", True)  # couldn't be fetched, so not listed
+        add_to_watch_later(db_conn, "aaaaaaaaaa3")
+        create_canonical_tag(db_conn, "cooking")  # the seed's two are YouTube tags
         _keep(db_conn, "UCa", "UCb")
         archive_channel(db_conn, "UCb")
-        assert get_stats(db_conn)["total_channels"] == count_channels(db_conn) == 1
-
-    def test_returns_fetch_errors(self, db_conn):
-        stats = get_stats(db_conn)
-        assert stats["fetch_errors"] == 1
-
-    def test_hidden_video_excluded_from_totals(self, db_conn):
-        from webapp.db import hide_video
-        hide_video(db_conn, "aaaaaaaaaa1")
-        stats = get_stats(db_conn)
-        assert stats["total_videos"] == 3
-        assert stats["hidden_count"] == 1
-
-    def test_hidden_count_zero_by_default(self, db_conn):
-        stats = get_stats(db_conn)
-        assert stats["hidden_count"] == 0
+        assert get_counts(db_conn) == {
+            "videos": 3, "favorites": 1, "watch_later": 1, "channels": 1, "tags": 1, "archived": 2,
+        }
 
 
 class TestRecordVisit:

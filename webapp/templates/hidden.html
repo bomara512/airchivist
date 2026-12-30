@@ -1,16 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Airchivist — Archived Videos{% endblock %}
+{% block title %}Archived videos — Airchivist{% endblock %}
+{% block heading %}Archived videos{% endblock %}
 
 {% block content %}
 <div class="page-header">
-  <h1>Archived Videos <span class="count-badge">{{ total }}</span></h1>
-  <form id="sort-form" method="get" action="{{ url_for('main.hidden') }}" style="display:flex;gap:0.5rem;align-items:center">
-    <select name="sort_by" onchange="this.form.submit()">
+  <span>{{ total }} video{{ "" if total == 1 else "s" }}</span>
+  <form id="sort-form" method="get" action="{{ url_for('main.hidden') }}">
+    <select name="sort_by" aria-label="Sort by" onchange="this.form.submit()">
       <option value="date_added"    {% if sort_by == 'date_added'    %}selected{% endif %}>Date Added</option>
       <option value="title"         {% if sort_by == 'title'         %}selected{% endif %}>Title</option>
       <option value="yt_view_count" {% if sort_by == 'yt_view_count' %}selected{% endif %}>YouTube Views</option>
     </select>
-    <select name="sort_dir" onchange="this.form.submit()">
+    <select name="sort_dir" aria-label="Direction" onchange="this.form.submit()">
       <option value="desc" {% if sort_dir == 'desc' %}selected{% endif %}>Desc</option>
       <option value="asc"  {% if sort_dir == 'asc'  %}selected{% endif %}>Asc</option>
     </select>

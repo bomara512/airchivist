@@ -238,21 +238,18 @@ def get_video_channel_names(conn: sqlite3.Connection) -> list[str]:
     return [r[0] for r in rows]
 
 
-def get_stats(conn: sqlite3.Connection) -> dict[str, Any]:
-    total_videos = conn.execute(
-        "SELECT COUNT(*) FROM videos WHERE fetch_status = 'ok' AND is_hidden = 0"
-    ).fetchone()[0]
-    fetch_errors = conn.execute(
-        "SELECT COUNT(*) FROM videos WHERE fetch_status = 'error'"
-    ).fetchone()[0]
-    hidden_count = conn.execute(
-        "SELECT COUNT(*) FROM videos WHERE is_hidden = 1"
-    ).fetchone()[0]
+def get_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many things each page in the left menu lists."""
+    def count(sql: str) -> int:
+        return conn.execute(f"SELECT COUNT(*) FROM {sql}").fetchone()[0]
+
     return {
-        "total_videos": total_videos,
-        "total_channels": count_channels(conn),
-        "fetch_errors": fetch_errors,
-        "hidden_count": hidden_count,
+        "videos": count_videos(conn),
+        "favorites": count_videos(conn, favorites_only=True),
+        "watch_later": count("watch_later"),
+        "channels": count_channels(conn),
+        "tags": count("tags WHERE is_canonical = 1"),
+        "archived": count_hidden_videos(conn) + count_channels(conn, archived=True),
     }
 
 

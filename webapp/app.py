@@ -5,7 +5,7 @@ from flask import Flask, g, request
 
 from webapp import filters as _filters
 from webapp.callers import host_name, is_our_address, refuse_framing, refuse_other_websites
-from webapp.db import get_stats, get_tag_names, get_watch_later_video_ids, init_webapp_tables
+from webapp.db import get_counts, get_tag_names, get_watch_later_video_ids, init_webapp_tables
 
 
 def _regexp(pattern, string):
@@ -41,11 +41,9 @@ def create_app(db_path: str, host: str = "localhost") -> Flask:
         return {"own_address": is_our_address(request.host), "host_name": host_name(request.host)}
 
     @app.context_processor
-    def inject_stats():
+    def inject_counts():
         db = g.get("db")
-        if db is None:
-            return {}
-        return {"stats": get_stats(db)}
+        return {"counts": get_counts(db) if db else {}}
 
     @app.context_processor
     def inject_watch_later_ids():

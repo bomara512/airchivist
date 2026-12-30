@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Airchivist — Archived Channels{% endblock %}
+{% block title %}Archived channels — Airchivist{% endblock %}
+{% block heading %}Archived channels{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h1>Archived Channels <span class="count-badge">{{ total }}</span></h1>
+  <span>{{ total }} channel{{ "" if total == 1 else "s" }}</span>
   <a href="{{ url_for('main.channels') }}" class="section-link">Back to Channels</a>
 </div>
 {% if channels %}

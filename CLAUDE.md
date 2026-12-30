@@ -165,14 +165,14 @@ font-weight number.
   mode: nobody could see the drift by eye (the differences are sub-pixel at
   normal zoom), so it accumulated silently over many separate edits.
 - If a genuinely new color or size is needed, add a new token to `:root`
-  (and its light-theme override, for colors) rather than writing a literal
+  (colors as `light-dark(light, dark)`) rather than writing a literal
   value inline — a reviewer should never see a bare `#` hex or a bare
   `rem`/`px` font-size/weight number in a new rule.
 - Exception: colors and sizes that are self-contained and intentionally
   theme-invariant (a status badge's own background+foreground pair, an
   icon-glyph size like a caret or dismiss-button character) may stay literal
-  — but say so via a comment if it's not obvious why, so the next pass
-  doesn't "fix" it into a token that doesn't actually vary.
+  — but end the line with `/* fixed: <reason> */`. `tests/webapp/test_style.py`
+  fails on any other literal, and on text that is too faint to read.
 
 ## Remove old approaches when replacing them
 
