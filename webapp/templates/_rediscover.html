@@ -1,0 +1,6 @@
+{% from "_shelf.html" import shelf_panel %}
+{% call(part) shelf_panel("rediscover", "Rediscover", empty=not shelf.videos) %}
+  {% if part == "cards" %}
+    {% for video in shelf.videos %}{% with place="rediscover" %}{% include "_video_card.html" %}{% endwith %}{% endfor %}
+  {% elif shelf.videos %}New picks in {{ expires_label }}, or <button type="button" class="link-btn" data-act="new-picks">get new ones now</button>{% endif %}
+{% endcall %}

@@ -84,62 +84,17 @@
 </form>
 
 {% if not filters.favorites_only %}
-<section class="shelf" id="rediscover-shelf">
-  <div class="shelf-header">
-    <h2>Rediscover</h2>
-    <div class="shelf-controls">
-      <button id="refresh-shelf-btn"
-              class="shelf-icon-btn"
-              aria-label="Refresh shelf"
-              title="Refresh"
-              hx-post="/rediscover-shelf/refresh"
-              hx-target="#shelf-carousel"
-              hx-swap="innerHTML">&#8635;</button>
-    </div>
-  </div>
-
-  <div class="shelf-body">
-    <div class="shelf-container">
-      <button class="carousel-arrow carousel-arrow--prev" aria-label="Previous">&#8249;</button>
-      <div class="shelf-viewport">
-        <div class="shelf-track" id="shelf-carousel">
-          {% include "_shelf_cards.html" %}
-        </div>
-      </div>
-      <button class="carousel-arrow carousel-arrow--next" aria-label="Next">&#8250;</button>
-    </div>
-
-    <div class="shelf-footer">
-      <p>Refreshes automatically in <span id="expires-in">{{ expires_label }}</span></p>
-    </div>
-  </div>
-</section>
+{% include "_rediscover.html" %}
 
 <h2 class="section-label">Videos</h2>
 {% endif %}
 {% include "_video_container.html" %}
+{% endblock %}
 
+{% block scripts %}
 <script src="{{ url_for('static', filename='filters.js') }}"></script>
 {% if not filters.favorites_only %}
 <script src="{{ url_for('static', filename='shelf.js') }}"></script>
-<script>
-(function () {
-  var shelf = startShelf(document.getElementById('rediscover-shelf'));
-  document.body.addEventListener('htmx:afterSwap', function (e) {
-    if (e.detail.target && e.detail.target.id === 'shelf-carousel') shelf.redraw();
-  });
-
-  document.addEventListener('cards-changed', function () { shelf.redraw(); });
-
-  // Collapsed while a filter or search is on. A click on the label is a temporary peek: the next
-  // filter, sort or search change sets it again.
-  function syncShelfCollapsed() {
-    var state = JSON.parse(document.getElementById('filter-state').textContent);
-    shelf.collapse(!!(state.active || state.values.search));
-  }
-  syncShelfCollapsed();
-  document.body.addEventListener('htmx:afterSettle', syncShelfCollapsed);
-})();
-</script>
+<script src="{{ url_for('static', filename='rediscover.js') }}"></script>
 {% endif %}
 {% endblock %}

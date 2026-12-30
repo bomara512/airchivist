@@ -41,7 +41,7 @@ The web interface is a locally-run Flask application that reads from the SQLite 
 | `webapp/timeutil.py` | `as_utc()`, shared by `filters.py` and the DB layer |
 | `webapp/db/` | Every SQL statement, by domain (below) |
 | `webapp/templates/` | One template per page; names starting with `_` are partials |
-| `webapp/static/` | `style.css`; `tags.js` (tag page), `video-cards.js` with `menu.js`, `tag-panel.js` and `notice.js` (video cards), `tag-shared.js` (used by both), `filters.js` (the library's form), `channels.js`, `shelf.js` (Rediscover and Explore); `htmx.min.js`, vendored so nothing loads from a CDN |
+| `webapp/static/` | `style.css`; `tags.js` (tag page), `video-cards.js` with `menu.js`, `tag-panel.js` and `notice.js` (video cards), `tag-shared.js` (used by both), `filters.js` (the library's form), `channels.js`, `shelf.js` (Rediscover and Explore), `rediscover.js`; `htmx.min.js`, vendored so nothing loads from a CDN |
 
 ---
 
@@ -198,11 +198,10 @@ could otherwise show a bare fragment from the browser's cache.
 **Explore** (`webapp/db/channel_explore.py`) puts 20 channels forward and waits.
 - 20 because Rediscover shows that many. It was six until 2026-12-28, chosen for a first design in which every
   card was on the page at once; on a shelf, more take no more room.
-- It is a shelf like Rediscover, on the same `webapp/static/shelf.js` (`startShelf`: carousel and collapsing)
-  and `.shelf*` styles. Its cards have a third icon, ✕ not now. ✕ doesn't
+- It is a shelf like Rediscover (see "Shelves"). Its cards have a third icon, ✕ not now. ✕ doesn't
   archive, because on Rediscover it only takes a video off the shelf. `POST /channels/<id>/explore/remove`
   sends the channel to the back of the queue; there is no Undo, since nothing is lost.
-- `reloadTop` replaces the shelf, and restarts it collapsed or open, and scrolled, as it was.
+- `reloadTop` replaces the shelf, and restarts it as it was: open or closed, at the same card.
 - Channel pictures carry `referrerpolicy="no-referrer"`: Google answers 429 when asked by a localhost page.
 - Favoriting or archiving one brings the next; an opened one stays, marked, until the next full page
   load (an htmx request is not a visit). Refresh replaces them all.
@@ -453,7 +452,7 @@ unless it already is. The address leaves out whatever isn't in use, so it can be
 Both modes produce a list of `{"tag": {"name": label}, "videos": [...]}` dicts consumed by the same `_video_container.html` partial. Pagination is applied at the video level before grouping, so a group may span pages if the library is large. Both live in `group_videos(videos, group)` in `webapp/video_filters.py`, not in the route.
 
 **Rediscover shelf copy**: `shelf_expires_label(expires_at)` in `webapp/filters.py` is the
-"Refreshes automatically in …" value. `get_current_rediscover_shelf` returns data only.
+"New picks in …" value. `get_current_rediscover_shelf` returns data only.
 
 - **Every** site that reads a stored timestamp goes through `as_utc()` in
   `webapp/timeutil.py`, which treats a missing UTC offset as UTC. Everything in the app
@@ -470,8 +469,21 @@ Both modes produce a list of `{"tag": {"name": label}, "videos": [...]}` dicts c
   user-visible change) and pinned by `test_truncates_rather_than_rounding`; filed in
   `TODO.md`.
 
-**Rediscover collapses while a filter or a search is on**, and opens again when they are cleared. A click on its heading
-is a temporary peek: the next change sets it again. Sorting and grouping don't collapse it.
+**Shelves**: Rediscover and Explore share a frame (`_shelf.html`) and a script (`shelf.js`). `rediscover.js` and
+`channels.js` say when each changes.
+
+- The arrows slide a full set over one second, round and round. The last set is a full one, so with 11 cards and 4
+  showing it goes 1–4, 5–8, 8–11. With reduced motion set on the computer, it changes without sliding.
+- Every card is on the page once. Going round, the next set is moved past the end for the slide and back afterwards.
+  Copies of the end cards, used until 2026-12-29, had to be told apart everywhere. With fewer cards than two full sets
+  there is nothing to spare, so it slides back to the start instead.
+- A quick second click finishes the first slide and moves on. Cards out of view are `inert`, so the keyboard and screen
+  readers skip them.
+- It shows as many cards as the video grid below has columns, and its panel reaches past the page's column by its own
+  padding, so the two line up. The numbers in `shelf.js` and `.video-grid` must match.
+- The heading opens and closes it, remembered in the browser for each shelf. Filtering or searching closes it until
+  cleared; opening it meanwhile is a look, and isn't remembered. Sorting and grouping don't close it.
+- New picks come as a whole panel, because the days left change too.
 
 **Other websites are refused**: any website can send a request to a server on localhost, so `refuse_other_websites` in `webapp/callers.py` runs before every request, ahead of opening the database.
 
@@ -520,6 +532,7 @@ A card can be dragged from anywhere on it, picture included, with the browser's 
 | File | Purpose |
 |---|---|
 | `base.html` | Shared layout, nav (includes video/channel count; shows an "Archived" link when anything is) |
+| `_shelf.html`, `_rediscover.html` | A shelf's frame; Rediscover in it |
 | `index.html` | The library and Favorites: search, filter panel, Rediscover, and the list |
 | `_video_container.html` | The list, flat or grouped; what a filter change replaces |
 | `_filter_line.html` | The count, the labels of what's on, and `#filter-state` |

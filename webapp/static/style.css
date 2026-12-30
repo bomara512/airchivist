@@ -336,110 +336,35 @@ form { margin: 0 0 1.5rem; }
 
 
 
-/* Shelves: Rediscover, and Explore on the Channels page */
-.shelf {
-  margin: 1.5rem 0 2.5rem;
-}
-
-.shelf.collapsed {
-  margin: 0.75rem 0 1.5rem;
-}
-
-.shelf.collapsed .shelf-body,
-.shelf.collapsed .shelf-controls { display: none; }
-
-.shelf.collapsed .shelf-header {
-  margin-bottom: 0;
-}
-
-.shelf-body {
-  padding: 1rem;
-  background: var(--panel);
-  border-radius: 16px;
-}
-
-.shelf-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  min-height: 2rem;
-  margin-bottom: 1rem;
-}
-
-.shelf-header h2 { margin: 0; font-size: var(--font-size-lg); cursor: pointer; }
-
-.shelf-header h2:hover { color: var(--text); }
-
-.shelf-header h2::before {
-  content: "\25BE";
-  display: inline-block;
-  margin-right: 0.4rem;
-  font-size: 1.3em; /* fixed: an arrow, not text */
-  color: var(--text-muted);
-}
-
-.shelf.collapsed .shelf-header h2::before { content: "\25B8"; }
-
-.shelf-controls { display: flex; gap: 0.5rem; }
-
-.shelf-controls button { background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-input); border-radius: 8px; cursor: pointer; }
-.shelf-controls button:hover { border-color: var(--border-strong); }
-
-.shelf-icon-btn {
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1rem; /* fixed: an arrow, not text */
-}
+/* Shelves: Rediscover, and Explore on the Channels page. The panel reaches 21px past the page's
+   column on either side, so that its cards line up with the grid below. */
+.shelf { --shelf-gap: 1.25rem; --shown: 4; margin: 1.25rem -21px 1.6rem; padding: 0.9rem 20px 1.1rem; border: 1px solid transparent; border-radius: 16px; background: var(--panel); }
+.shelf:has(.shelf-body[hidden]) { padding-block: 0.5rem; }
+.shelf-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; color: var(--text-muted); font-size: var(--font-size-sm); }
+.shelf-header h2 { margin: 0; color: var(--text); }
+.shelf-fold { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.5rem 0.25rem 0.15rem; border: 0; border-radius: 6px; background: none; color: inherit; font-weight: inherit; cursor: pointer; }
+.shelf-fold:hover { color: var(--accent); }
+.shelf-fold::before { content: ""; width: 0.5rem; height: 0.5rem; border: solid; border-width: 0 2px 2px 0; rotate: -45deg; transition: rotate 0.15s; }
+.shelf-fold[aria-expanded=true]::before { rotate: 45deg; }
+.shelf-place { margin-left: auto; font-variant-numeric: tabular-nums; }
+.shelf-body { position: relative; margin-top: 0.75rem; }
+.shelf-body[hidden] { display: none; }
+/* The 4px keep a focused card's outline from being cut off. */
+.shelf-viewport { overflow: hidden; margin: -4px; padding: 4px; }
+.shelf-track { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - (var(--shown) - 1) * var(--shelf-gap)) / var(--shown)); gap: var(--shelf-gap); }
+.shelf-arrow { position: absolute; top: calc((100% - 5rem) / 2); left: -20px; z-index: 3; translate: 0 -50%; width: 2.5rem; height: 2.5rem; padding: 0 0 0.2rem; border: 1px solid var(--border-input); border-radius: 50%; background: var(--bg-elevated); color: var(--text); box-shadow: var(--shadow); font-size: 1.4rem; /* fixed: an arrow, not text */ line-height: 1; cursor: pointer; }
+.shelf-arrow--next { left: auto; right: -20px; }
+.shelf-arrow:hover { border-color: var(--border-strong); }
+.shelf-empty { margin: 1rem 0; color: var(--text-muted); text-align: center; }
+.link-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.link-btn:hover { color: var(--accent-hover); }
+@media (max-width: 800px) { .shelf { margin-inline: -0.75rem; padding-inline: 0.75rem; } .shelf-arrow { left: -0.6rem; } .shelf-arrow--next { left: auto; right: -0.6rem; } }
 
 .section-label {
   margin: 0 0 1rem;
   font-size: var(--font-size-lg);
   color: var(--text);
 }
-
-/* Shelf carousel layout */
-.shelf-container {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
-  padding: 0.5rem 0;
-}
-
-.shelf-viewport {
-  flex: 1;
-  overflow: hidden;
-}
-
-.shelf-track {
-  display: flex;
-  gap: 1rem;
-  will-change: transform;
-}
-
-.carousel-arrow {
-  flex: 0 0 auto;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: 50%;
-  width: 2.25rem;
-  height: 2.25rem;
-  font-size: 1.4rem; /* fixed: an arrow, not text */
-  line-height: 1;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-  user-select: none;
-}
-
-.carousel-arrow:hover { border-color: var(--border-strong); }
 
 /* Secondary meta line — context-specific label below the base meta row */
 .card-secondary-meta {
@@ -481,22 +406,6 @@ form { margin: 0 0 1.5rem; }
    yet, so it reads blue rather than red/amber. Literal for the same reason as
    its siblings above. */
 .status-badge--pending { background: #1e3a8a; color: var(--on-overlay); } /* fixed: a warning in both themes */
-
-.shelf-footer {
-  margin-top: 0.5rem;
-}
-
-.shelf-footer p {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
-}
-
-.empty-shelf {
-  color: var(--text-muted);
-  text-align: center;
-  padding: 2rem;
-}
 
 /* Icon buttons over a channel's picture, shown on hover: favorite at the top left, the
    rest at the top right. Same colors in every theme, like the picture. */

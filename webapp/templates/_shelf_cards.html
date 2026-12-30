@@ -1,7 +1,0 @@
-{% if shelf and shelf.videos %}
-{% for video in shelf.videos %}
-{% with place="rediscover" %}{% include "_video_card.html" %}{% endwith %}
-{% endfor %}
-{% else %}
-<p class="empty-shelf">No videos to rediscover yet.</p>
-{% endif %}

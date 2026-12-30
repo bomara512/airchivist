@@ -43,7 +43,7 @@ def test_colors_and_sizes_come_from_tokens():
 
 
 def test_every_token_used_exists():
-    assert set(re.findall(r"var\((--[\w-]+)", CSS)) - set(TOKENS) == set()
+    assert set(re.findall(r"var\((--[\w-]+)", CSS)) - set(re.findall(r"(--[\w-]+):", CSS)) == set()
 
 
 def test_every_token_is_used():

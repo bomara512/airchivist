@@ -19,8 +19,7 @@ const VIDEO_CHANGES = {
 
 const menuButton = card => card?.querySelector('[data-act=menu]');
 const focusOn = el => el?.focus({ preventScroll: true });
-/** A shelf adds copies of its end cards, to go round. Those come and go with it. */
-const realCards = list => [...list.children].filter(el => el.matches('.video-card:not([data-clone])'));
+const cardsIn = list => [...list.children].filter(el => el.matches('.video-card'));
 
 function cardsChanged() {
   document.querySelectorAll('.video-card[data-place=watch_later] .queue-position-badge')
@@ -32,17 +31,17 @@ function cardsChanged() {
  * how to put them back, which says whether it could: the list may have been replaced since. */
 function takeOut(cards) {
   const gone = cards.map(card => {
-    const list = card.parentElement, siblings = realCards(list), i = siblings.indexOf(card);
+    const list = card.parentElement, siblings = cardsIn(list), i = siblings.indexOf(card);
     return { card, list, before: siblings[i - 1], after: siblings[i + 1] };
   });
   if (gone.length) {
-    const siblings = realCards(gone[0].list), i = siblings.indexOf(cards[0]);
+    const siblings = cardsIn(gone[0].list), i = siblings.indexOf(cards[0]);
     const staying = card => !cards.includes(card);
     const next = siblings.slice(i).find(staying) ?? siblings.slice(0, i).findLast(staying);
     cards.forEach(card => card.remove());
+    cardsChanged();  // first, because a shelf brings the next card into view, and only then can it have the focus
     focusOn(menuButton(next) ?? document.querySelector('main'));
   }
-  cardsChanged();
   return () => {
     let all = true;
     for (const { card, list, before, after } of gone.toReversed()) {
@@ -76,7 +75,7 @@ function startVideoCards(tagNames) {
         if (marked) mark(card, [marked[0], !marked[1]]);
         throw err;
       }
-      const going = copiesOf(card).filter(c => !c.dataset.clone && leaves.includes(c.dataset.place));
+      const going = copiesOf(card).filter(c => leaves.includes(c.dataset.place));
       const putBack = going.length ? takeOut(going.sort((a, b) => (b === card) - (a === card))) : () => true;
       refreshCounts();
       const undo = async () => {
@@ -114,11 +113,11 @@ function startVideoCards(tagNames) {
   // --- Watch Later's order
 
   function putAt(card, place) {
-    const list = card.parentElement, others = realCards(list).filter(c => c !== card);
+    const list = card.parentElement, others = cardsIn(list).filter(c => c !== card);
     if (place <= others.length) others[place - 1].before(card); else others.at(-1)?.after(card);
     cardsChanged();
   }
-  const placeOf = card => realCards(card.parentElement).indexOf(card) + 1;
+  const placeOf = card => cardsIn(card.parentElement).indexOf(card) + 1;
 
   function saveMove(card, from) {
     const to = placeOf(card), path = `${pathOf(card)}/watch-later/reorder`;
@@ -156,7 +155,7 @@ function startVideoCards(tagNames) {
     const { place, channelId } = card.dataset, favorite = 'favorite' in card.dataset, queued = 'queued' in card.dataset;
     const item = (label, icon, act, more) => ({ label, icon, act, ...more });
     const does = (label, icon, name, isOn) => item(label, icon, () => change(card, name), { on: isOn });
-    const at = place === 'watch_later' && placeOf(card), last = at && realCards(card.parentElement).length;
+    const at = place === 'watch_later' && placeOf(card), last = at && cardsIn(card.parentElement).length;
     const about = [
       item('Edit tags', 'tag', () => editTags(card, menuButton(card))),
       channelId && item('Open channel on YouTube', 'open',
@@ -197,7 +196,7 @@ function startVideoCards(tagNames) {
   const opened = e => {
     const card = e.target.closest('[data-visit]')?.closest('.video-card[data-place=rediscover]');
     if (!card || e.button > 1) return;
-    setTimeout(() => takeOut(copiesOf(card).filter(c => !c.dataset.clone && c.dataset.place === 'rediscover')));
+    setTimeout(() => takeOut(copiesOf(card).filter(c => c.dataset.place === 'rediscover')));
   };
   on('click', opened);
   on('auxclick', opened);

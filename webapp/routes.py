@@ -63,8 +63,7 @@ def index():
         return render_template("_video_container.html", **template_vars)
 
     if not filters.favorites_only:
-        shelf = _db.get_current_rediscover_shelf(g.db)
-        template_vars |= dict(shelf=shelf, expires_label=shelf_expires_label(shelf.get("expires_at")))
+        template_vars |= _rediscover(_db.get_current_rediscover_shelf(g.db))
     return render_template(
         "index.html",
         channel_choices=_db.get_video_channel_names(g.db),
@@ -73,6 +72,10 @@ def index():
         sorts=SORTS,
         **template_vars,
     )
+
+
+def _rediscover(shelf: dict) -> dict[str, Any]:
+    return dict(shelf=shelf, expires_label=shelf_expires_label(shelf.get("expires_at")))
 
 
 def _more_videos(filters: VideoListFilters, shown: Collection[str] = ()) -> dict[str, Any]:
@@ -469,8 +472,7 @@ def api_hide(video):
 
 @bp.route("/rediscover-shelf/refresh", methods=["POST"])
 def rediscover_shelf_refresh():
-    shelf = _db.refresh_rediscover_shelf(g.db)
-    return render_template("_shelf_cards.html", shelf=shelf)
+    return render_template("_rediscover.html", **_rediscover(_db.refresh_rediscover_shelf(g.db)))
 
 
 @bp.route("/api/watch-later/add", methods=["POST", "OPTIONS"])

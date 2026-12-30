@@ -67,5 +67,6 @@
   {% for file in ("tag-shared.js", "notice.js", "menu.js", "tag-panel.js", "video-cards.js") %}
   <script src="{{ url_for('static', filename=file) }}"></script>
   {% endfor %}
+  {% block scripts %}{% endblock %}
 </body>
 </html>

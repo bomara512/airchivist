@@ -593,15 +593,17 @@ class TestWatchLaterReorder:
         assert resp.status_code == 404
 
 
-class TestRediscoverShelfRefresh:
-    def test_returns_200_html(self, client):
+class TestRediscoverPanel:
+    def test_new_picks_are_the_whole_panel(self, client):
         resp = client.post("/rediscover-shelf/refresh")
-        assert resp.status_code == 200
-        assert b"video-card" in resp.data or b"empty-shelf" in resp.data
+        assert resp.status_code == 200 and resp.text.lstrip().startswith("<section")
+        assert resp.text.count('data-place="rediscover"') == 4
+        assert "New picks in 6 days" in resp.text
 
-    def test_returns_html_not_json(self, client):
-        resp = client.post("/rediscover-shelf/refresh")
-        assert resp.content_type.startswith("text/html")
+    def test_nothing_to_show(self, client):
+        _run(client, "DELETE FROM videos")
+        assert '<p class="shelf-empty">Nothing to rediscover yet.</p>' in client.get("/").text
+        assert "New picks" not in client.get("/").text
 
 
 class TestApiAddExistingVideo:
@@ -1050,7 +1052,7 @@ class TestChannelsPage:
         assert sorted(cards.pop("explore")) == ["UCalpha", "UCbravo", "UCcharlie"]
         assert cards == {"list": ["UCalpha", "UCbravo", "UCcharlie", "UCfavorite"]}
         assert "Channels (4)" in resp.text
-        assert "All channels" in resp.text and 'class="shelf"' in resp.text
+        assert "All channels" in resp.text and "data-searching" not in resp.text
         assert resp.text.count('favorite-btn favorite-btn--active"') == resp.text.count('aria-pressed="true"') == 1
 
     def test_no_empty_sections(self, client):
@@ -1069,7 +1071,7 @@ class TestChannelsPage:
             cards = _cards(resp)
             assert (cards["list"], len(cards["explore"])) == (found, 3)
             assert f"Channels ({len(found)})" in resp.text
-            assert 'class="shelf collapsed"' in resp.text and "Matching channels" in resp.text
+            assert "data-searching" in resp.text and "Matching channels" in resp.text
 
     def test_loading_more_favorites(self, client, monkeypatch):
         """One no longer a favorite keeps its card, but isn't in the list being continued."""

@@ -10,9 +10,11 @@ const card = (id, place, { on = false, name = id } = {}) => `
     : `<button class="favorite-btn" data-act="favorite" aria-pressed="${on}"></button><button data-act="archive"></button>`}
     ${place === 'explore' ? '<span class="channel-opened" hidden>Opened</span>' : ''}
   </div>`;
-const shelf = (cards, search) => `<section class="shelf${search ? ' collapsed' : ''}" id="explore-shelf"><div class="shelf-header"><h2>Explore</h2></div>
-  <button class="carousel-arrow--prev"></button><div class="shelf-viewport"><div class="shelf-track">${cards}</div></div>
-  <button class="carousel-arrow--next"></button></section>`;
+const shelf = (cards, search) => `<section class="shelf" id="explore-shelf" data-shelf="explore" ${search ? 'data-searching' : ''}>
+  <h2><button class="shelf-fold">Explore</button></h2><span class="shelf-note"><button data-act="refresh"></button></span><span class="shelf-place"></span>
+  <div class="shelf-body"><button class="shelf-arrow--back"></button><div class="shelf-track">${cards}</div>
+  <button class="shelf-arrow--next"></button><p class="shelf-empty" hidden></p></div></section>`;
+const shelfOpen = () => !$('.shelf-body').hidden;
 const page = ({ search = false, top = '', list = '' }) => `
   <div id="channel-top"><h2></h2>${top && shelf(top, search)}</div>
   <div id="channel-container"><div id="channel-grid">${list}</div></div><div id="card-notice"></div>`;
@@ -36,6 +38,8 @@ beforeEach(() => {
   calls = [];
   fails = null;
   reload = jest.fn();
+  localStorage.clear();
+  window.matchMedia = () => ({ matches: true });
   global.CSS = { escape: s => s };
   global.htmx = { ajax: jest.fn(async () => {}) };
   global.fetch = jest.fn(async (path, opts = {}) => {
@@ -49,6 +53,7 @@ afterEach(() => {
   app.stop();
   jest.useRealTimers();
   delete window.confirmDelete;
+  delete window.matchMedia;
 });
 
 const TOP = ['/channels?part=top', 'GET'];
@@ -108,18 +113,25 @@ test('two quick clicks on an Explore favorite leave nothing to undo', async () =
   expect(notice()).toBe('');
 });
 
-test('Explore is collapsed while searching, and opens again after', async () => {
+test('Explore is closed while searching, and opens again after', async () => {
   show({ search: true, top: card('UCa', 'explore') });
-  const collapsed = () => $('.shelf').classList.contains('collapsed');
-  expect(collapsed()).toBe(true);
-  // As htmx does it: the new shelf wears the old one's class until it settles.
-  $('#channel-top').innerHTML = `<h2></h2>${shelf(card('UCa', 'explore'), true)}`;
-  document.body.dispatchEvent(new Event('htmx:oobAfterSwap', { bubbles: true }));
-  $('.shelf').className = 'shelf';
+  expect(shelfOpen()).toBe(false);
+  $('#channel-top').innerHTML = `<h2></h2>${shelf(card('UCa', 'explore'))}`;
   document.body.dispatchEvent(new Event('htmx:afterSettle', { bubbles: true }));
-  expect(collapsed()).toBe(false);
-  await click($('.shelf-header h2'));
-  expect(collapsed()).toBe(true);
+  expect(shelfOpen()).toBe(true);
+  await click($('.shelf-fold'));
+  expect(shelfOpen()).toBe(false);
+});
+
+test('Show others starts from the first, and keeps the keyboard', async () => {
+  const two = card('UCa', 'explore') + card('UCb', 'explore');
+  show({ top: two });
+  global.fetch.mockImplementation(async () => ({ ok: true, text: async () => shelf(two) }));
+  await click($('.shelf-arrow--next'));
+  expect($('.shelf-place').textContent).toBe('2 of 2');
+  await click($('[data-act=refresh]'));
+  expect($('.shelf-place').textContent).toBe('1 of 2');
+  expect(document.activeElement).toBe($('[data-act=refresh]'));
 });
 
 test('undo after the list was replaced reloads everything', async () => {
@@ -250,15 +262,15 @@ test('Not now asks for another, with nothing to undo', async () => {
   expect(notice()).toBe('');
 });
 
-test('the shelf stays collapsed, and where it was, after an action', async () => {
+test('the shelf stays closed, and where it was, after an action', async () => {
   const three = ['UCa', 'UCb', 'UCc'].map(id => card(id, 'explore')).join('');
   show({ top: three });
   const answer = global.fetch.getMockImplementation();
   global.fetch.mockImplementation(async (path, opts) => ({ ...await answer(path, opts), text: async () => shelf(three) }));
-  await click($('.carousel-arrow--next'));
-  await click($('.shelf-header h2'));
+  await click($('.shelf-arrow--next'));
+  await click($('.shelf-fold'));
   await click(button('UCa', 'archive', 'explore'));
-  const row = () => [...document.querySelectorAll('.shelf-track > *')].map(c => c.dataset.channelId);
-  expect(row()).toEqual(['UCc', 'UCa', 'UCb', 'UCc', 'UCa']);
-  expect($('.shelf').classList.contains('collapsed')).toBe(true);
+  expect(shelfOpen()).toBe(false);
+  await click($('.shelf-fold'));
+  expect($('.shelf-place').textContent).toBe('2 of 3');
 });

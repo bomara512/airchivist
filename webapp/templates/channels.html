@@ -30,6 +30,9 @@
 <div id="channel-container">
   {% include "_channels_container.html" %}
 </div>
-<script src="{{ url_for('static', filename='shelf.js') }}" defer></script>
-<script src="{{ url_for('static', filename='channels.js') }}" defer></script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='shelf.js') }}"></script>
+<script src="{{ url_for('static', filename='channels.js') }}"></script>
 {% endblock %}

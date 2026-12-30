@@ -51,8 +51,7 @@ function startChannels({ reload = () => location.reload() } = {}) {
     shelf = found && startShelf(found, state);
   }
   showShelf();
-  // A search replaces it. Not on htmx:oobAfterSwap: until it settles,
-  // the new shelf has the old one's class, so it isn't yet collapsed or open as it will be.
+  // A search replaces it.
   on('htmx:afterSettle', () => showShelf());
 
   /** The heading's count, and Explore. The list below keeps its loaded pages. */
@@ -158,6 +157,7 @@ function startChannels({ reload = () => location.reload() } = {}) {
       const response = await fetch('/channels/explore/refresh', { method: 'POST' });
       if (!response.ok) throw new Error('Couldn’t refresh Explore');
       await reloadTop({ first: 0 });
+      document.querySelector('#channel-top [data-act=refresh]')?.focus();
     }),
   };
 

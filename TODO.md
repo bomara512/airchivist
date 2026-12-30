@@ -26,6 +26,7 @@
 
 ## Organization
 
+- [ ] Look into the tags on video cards — the tag that shows filters the library when clicked, but the ones behind "+2" only open the panel for editing tags, so there is no way to filter by them. *(Asked 2026-12-29)*
 - ~~Unify video card UI and functionality — single `_video_card.html` used across main list, rediscover shelf, and watch-later page~~
 - ~~Drag-to-reorder watch-later queue (DB function `reorder_watch_later` exists; needs a JS drag library wired up)~~
 - ~~Extension: toggle watch-later membership at any time (not just on initial add) — button should add if absent, remove if already queued~~

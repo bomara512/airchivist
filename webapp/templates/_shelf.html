@@ -1,0 +1,16 @@
+{# A shelf's frame, run by shelf.js. The caller gives its "note", beside the heading, and its "cards". #}
+{% macro shelf_panel(name, heading, empty, searching=False) %}
+<section class="shelf" id="{{ name }}-shelf" data-shelf="{{ name }}"{% if searching %} data-searching{% endif %} aria-labelledby="{{ name }}-heading">
+  <div class="shelf-header">
+    <h2><button type="button" class="shelf-fold" id="{{ name }}-heading" aria-expanded="true">{{ heading }}</button></h2>
+    <span class="shelf-note">{{ caller("note") }}</span>
+    <span class="shelf-place" role="status"></span>
+  </div>
+  <div class="shelf-body">
+    <button type="button" class="shelf-arrow shelf-arrow--back" aria-label="Previous in {{ heading }}" hidden>‹</button>
+    <div class="shelf-viewport"><div class="shelf-track">{{ caller("cards") }}</div></div>
+    <button type="button" class="shelf-arrow shelf-arrow--next" aria-label="Next in {{ heading }}" hidden>›</button>
+    <p class="shelf-empty"{% if not empty %} hidden{% endif %}>Nothing to {{ heading | lower }} yet.</p>
+  </div>
+</section>
+{% endmacro %}

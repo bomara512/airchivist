@@ -6,6 +6,17 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate �
 
 ## 2026-12-29
 
+### feat: Rediscover and Explore as sliding panels
+
+Fourth step of the new look. Both are tinted panels, with arrows that slide a full set of cards over a second, round
+and round. "New picks in 6 days, or get new ones now" replaces the ↻ button.
+
+- Pro: the browser remembers whether you closed each one. It used to open again on every visit.
+- Pro: "5–8 of 20" says where you are, and the cards line up with the videos below.
+- Pro: the keyboard no longer walks through cards that are out of view.
+- Con: a full set at a time means you can't move by one card.
+- Con: with fewer cards than two full sets, going round slides back instead of on.
+
 ### feat: filters that say what they do
 
 Third step of the new look. Filters open in a panel, with names, and each choice shows how many videos it would leave.
