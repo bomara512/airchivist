@@ -21,6 +21,7 @@
 - [ ] "Continue watching" section — videos started but not finished (requires progress tracking)
 - ~~Minimize the Rediscover panel when the main list is filtered~~
 - [ ] Per-channel Rediscover shelf — when filtered to a single channel (e.g. arrived via the channels listing), surface that channel's own rediscover pool instead of just collapsing the shelf. *(Future, brainstorm-only: a per-channel Rediscover shelf mirroring the global rediscover feature — not scoped yet.)*
+- [ ] Rediscover doesn't favor forgotten videos — `generate_rediscover_shelf` sorts never-opened, then longest-unopened, videos first, but then picks 20 at random from the whole list, so the order has no effect. The README's "Twenty videos you haven't watched in a while" (`docs/showcase.toml`) is untrue until this is fixed
 - [ ] Rediscover shelf expiry label reads one day low — `shelf_expires_label` truncates instead of rounding, so a shelf generated with 7 days to run shows "6 days" for its whole first day. Cosmetic; fixing it is a user-visible change so it was left alone during the 2026-09-25 refactor and pinned by `test_truncates_rather_than_rounding` in `tests/webapp/test_filters.py`.
 
 ## Organization
