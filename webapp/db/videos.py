@@ -15,6 +15,8 @@ from webapp.video_filters import CHOICES, SORTS, GroupBy, VideoListFilters
 
 _NO_FILTERS = VideoListFilters()
 
+REDISCOVER_SIZE = 20
+
 # Shared SQL for "a video row plus its Tag names". Every query using these GROUPs
 # BY v.id, so GROUP_CONCAT collapses the joined rows into one comma-separated
 # column — NULL when the video has no Tags, which _to_video_dicts normalizes to "".
@@ -253,29 +255,33 @@ def count_hidden_videos(conn: sqlite3.Connection) -> int:
     return conn.execute("SELECT COUNT(*) FROM videos WHERE is_hidden = 1").fetchone()[0]
 
 
-def generate_rediscover_shelf(conn: sqlite3.Connection) -> None:
-    """Generate a new rediscover shelf and write it to the DB.
+def _pick_rediscover(conn: sqlite3.Connection) -> tuple[list[str], list[str]]:
+    """The videos to choose from, and up to 20 of them at random.
 
-    The pool lists never-opened videos first, then those opened longest ago.
+    Those are the ones neither saved nor opened for six months. With too few, the rest come from those left
+    alone longest: at random among several, so that asking for new ones brings some in a small library too.
     """
+    rows = conn.execute("""
+        SELECT video_id, left_alone <= julianday('now', '-6 months') AS forgotten FROM (
+            SELECT id, video_id, MAX(COALESCE(julianday(date_added), 0), COALESCE(julianday(date_last_viewed), 0)) AS left_alone
+            FROM videos
+            WHERE fetch_status = 'ok' AND is_hidden = 0 AND id NOT IN (SELECT video_id_fk FROM watch_later)
+        ) ORDER BY left_alone, id
+    """).fetchall()
+    forgotten = [r["video_id"] for r in rows if r["forgotten"]]
+    if len(forgotten) >= REDISCOVER_SIZE:
+        return forgotten, random.sample(forgotten, REDISCOVER_SIZE)
+    others = [r["video_id"] for r in rows if not r["forgotten"]][:2 * REDISCOVER_SIZE]
+    picked = forgotten + random.sample(others, min(REDISCOVER_SIZE - len(forgotten), len(others)))
+    random.shuffle(picked)
+    return forgotten + others, picked
+
+
+def generate_rediscover_shelf(conn: sqlite3.Connection) -> None:
+    """Pick a new Rediscover shelf and store it."""
     now = datetime.now(UTC)
     expires_at = now + timedelta(days=7)
-
-    unwatched = conn.execute("""
-        SELECT id, video_id FROM videos
-        WHERE personal_view_count = 0 AND fetch_status = 'ok' AND is_hidden = 0
-        ORDER BY date_added ASC
-    """).fetchall()
-
-    viewed = conn.execute("""
-        SELECT id, video_id FROM videos
-        WHERE personal_view_count > 0 AND fetch_status = 'ok' AND is_hidden = 0
-        ORDER BY date_last_viewed ASC
-    """).fetchall()
-
-    pool = [dict(r) for r in unwatched] + [dict(r) for r in viewed]
-    pool_ids = [v["video_id"] for v in pool]
-    selected_ids = [v["video_id"] for v in random.sample(pool, min(20, len(pool)))] if pool else []
+    pool_ids, selected_ids = _pick_rediscover(conn)
 
     conn.execute("DELETE FROM rediscover_shelf")
     conn.execute(

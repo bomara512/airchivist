@@ -21,7 +21,7 @@ Expect the commit history and docs to reflect this ongoing learning process.
 <!-- showcase: made by scripts/update_readme.py from docs/showcase.toml. Don't edit it here. -->
 ### Brings back what you forgot
 
-Twenty videos from your library, picked fresh each week, above a library you can search and filter.
+Twenty videos you haven't touched in months, picked fresh each week, above a library you can search and filter.
 
 ![Brings back what you forgot](demo-screenshots/library.jpg)
 

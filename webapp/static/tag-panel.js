@@ -1,4 +1,4 @@
-/* A video's tags: why each is there, removing it, and adding more. */
+/* A video's tags: why each is there, filtering the library by it, removing it, and adding more. */
 'use strict';
 
 if (typeof module !== 'undefined') Object.assign(globalThis, require('./tag-shared.js'), require('./notice.js'), require('./menu.js'));
@@ -39,11 +39,12 @@ async function openTagPanel(anchor, { videoId, title, tagNames, show, back }) {
   async function draw() {
     const tags = await request(path);
     shown = tags.shown.map(t => t.name);
-    const row = (tag, why, act, label) => html`<li><span><b>${tag.name}</b> <small>${why}</small></span>
+    const link = tag => html`<a href="/?tag=${encodeURIComponent(tag.name)}">${tag.name}</a>`;  // as on the card
+    const row = (tag, name, why, act, label) => html`<li><span><b>${name}</b> <small>${why}</small></span>
       <button type="button" class="secondary-btn" data-act="${act}" data-id="${tag.id}" data-name="${tag.name}"
         aria-label="${label} ${tag.name}">${label}</button></li>`;
-    list.innerHTML = html`${tags.shown.map(t => row(t, whyTagged(t), 'remove', 'Remove'))}
-      ${tags.removed.map(t => row(t, 'You removed it', 'add', 'Put back'))}`;
+    list.innerHTML = html`${tags.shown.map(t => row(t, link(t), whyTagged(t), 'remove', 'Remove'))}
+      ${tags.removed.map(t => row(t, t.name, 'You removed it', 'add', 'Put back'))}`;
     placeFloating(panel, anchor.isConnected ? anchor : back() ?? document.body);
   }
 

@@ -21,12 +21,12 @@
 - [ ] "Continue watching" section — videos started but not finished (requires progress tracking)
 - ~~Minimize the Rediscover panel when the main list is filtered~~
 - [ ] Per-channel Rediscover shelf — when filtered to a single channel (e.g. arrived via the channels listing), surface that channel's own rediscover pool instead of just collapsing the shelf. *(Future, brainstorm-only: a per-channel Rediscover shelf mirroring the global rediscover feature — not scoped yet.)*
-- [ ] Rediscover doesn't favor forgotten videos — `generate_rediscover_shelf` sorts never-opened, then longest-unopened, videos first, but then picks 20 at random from the whole list, so the order has no effect. The README's "Twenty videos you haven't watched in a while" (`docs/showcase.toml`) is untrue until this is fixed
+- ~~Rediscover doesn't favor forgotten videos~~ — done 2026-12-30: it picks from videos neither saved nor opened for six months
 - [ ] Rediscover shelf expiry label reads one day low — `shelf_expires_label` truncates instead of rounding, so a shelf generated with 7 days to run shows "6 days" for its whole first day. Cosmetic; fixing it is a user-visible change so it was left alone during the 2026-09-25 refactor and pinned by `test_truncates_rather_than_rounding` in `tests/webapp/test_filters.py`.
 
 ## Organization
 
-- [ ] Look into the tags on video cards — the tag that shows filters the library when clicked, but the ones behind "+2" only open the panel for editing tags, so there is no way to filter by them. *(Asked 2026-12-29)*
+- ~~Look into the tags on video cards — no way to filter by the tags behind "+2"~~ — done 2026-12-30: each name in the Edit tags panel filters the library
 - ~~Unify video card UI and functionality — single `_video_card.html` used across main list, rediscover shelf, and watch-later page~~
 - ~~Drag-to-reorder watch-later queue (DB function `reorder_watch_later` exists; needs a JS drag library wired up)~~
 - ~~Extension: toggle watch-later membership at any time (not just on initial add) — button should add if absent, remove if already queued~~

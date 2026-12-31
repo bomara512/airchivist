@@ -142,8 +142,6 @@ def test_not_opened_means_never_opened(conn):
     assert {r["video_id"] for r in get_all_videos(conn, VideoListFilters(opened="no"))} == {A, D}
     first = get_all_videos(conn, VideoListFilters(sort="not-opened"))
     assert [r["video_id"] for r in first] == [D, A, C, B]
-    generate_rediscover_shelf(conn)
-    assert json.loads(conn.execute("SELECT pool FROM rediscover_shelf").fetchone()[0])[:2] == [A, D]
 
 
 def test_opening_leaves_rediscover_only(conn):

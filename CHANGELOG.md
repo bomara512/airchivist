@@ -4,6 +4,16 @@ Decisions are listed chronologically. Dates before 2026-05-28 are approximate â€
 
 ---
 
+## 2026-12-30
+
+### feat: filter by any of a video's tags, and Rediscover picks forgotten videos
+
+- Tags behind "+2" on a card can be used as a filter: each name in the panel it opens is now a link, as the one on the card is.
+- Rediscover picks only from videos neither saved nor opened for six months and not in Watch Later. Before, it picked from
+  everything, so something opened yesterday could come back.
+- Pro: with too few forgotten videos it fills up from those left alone longest, so a new library still has a full shelf.
+- Con: a video opened on YouTube without Airchivist counts as not opened, since Airchivist can't know.
+
 ## 2026-12-29
 
 ### feat: accessibility check, and the pictures and words for the new look

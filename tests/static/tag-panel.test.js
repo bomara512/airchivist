@@ -73,6 +73,17 @@ test('removing updates every copy of the card, and the panel stays', async () =>
   expect(posts()[1]).toEqual(['/videos/v1/tags/add', { name: 'music' }]);
 });
 
+test('each of its tags filters the library, and a removed one doesn’t', async () => {
+  replies['/videos/v1/tags'] = {
+    shown: [{ id: 1, name: 'music', via: [], by_hand: true }, { id: 2, name: 'r&b / soul', via: [], by_hand: true }],
+    removed: [{ id: 3, name: 'food' }],
+  };
+  document.body.click();
+  await press($('[data-act=tags]'));
+  expect([...document.querySelectorAll('.tag-panel a')].map(a => [a.textContent, a.getAttribute('href')]))
+    .toEqual([['music', '/?tag=music'], ['r&b / soul', '/?tag=r%26b%20%2F%20soul']]);
+});
+
 test('typing finds tags, without the ones it has, and Enter picks one', async () => {
   await type('m');
   expect(options()).toEqual(['Create new Tag “m”']);

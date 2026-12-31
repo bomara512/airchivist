@@ -376,7 +376,7 @@ The tag routes are for Airchivist's own pages only (see "Other websites are refu
 
 ### Edit tags
 
-`tag-panel.js` opens from a video card's menu or its "+N". It lists the video's Tags with why each is there, those removed by hand with Put back (the same request as adding, so it returns even where no include covers the video now), and a box to add one. `/videos/<id>/tags/add` answers 409 for an unknown name unless told to create it, so a typo can't make a Tag. Each change returns the card's new pills, put into every copy of that card on the page.
+`tag-panel.js` opens from a video card's menu or its "+N". It lists the video's Tags, each a link to the library filtered by it, with why it is there, those removed by hand with Put back (the same request as adding, so it returns even where no include covers the video now), and a box to add one. `/videos/<id>/tags/add` answers 409 for an unknown name unless told to create it, so a typo can't make a Tag. Each change returns the card's new pills, put into every copy of that card on the page.
 
 ### AI suggestions
 
@@ -457,6 +457,11 @@ unless it already is. The address leaves out whatever isn't in use, so it can be
 - **By tag**: groups are built in Python from the `tags` field on each video (already limited to canonical tags). A video with multiple canonical tags appears in each relevant section. Groups are sorted alphabetically; videos with no canonical tags appear last in an "Untagged" section. SQL ORDER BY is not modified for tag grouping since one video can belong to many groups.
 
 Both modes produce a list of `{"tag": {"name": label}, "videos": [...]}` dicts consumed by the same `_video_container.html` partial. Pagination is applied at the video level before grouping, so a group may span pages if the library is large. Both live in `group_videos(videos, group)` in `webapp/video_filters.py`, not in the route.
+
+**What Rediscover picks** (`_pick_rediscover`): 20 at random from the videos neither saved nor opened for six months and not in
+Watch Later. With too few, the rest come at random from the 40 others left alone longest, so "get new ones now" brings some
+in a small library too. Strictly the longest first was rejected, because it would show the same 20 again and again. Taking
+turns, as Explore does, was too: it needs a column, and repeats are rare among thousands of videos. A missing date counts as long ago.
 
 **Rediscover shelf copy**: `shelf_expires_label(expires_at)` in `webapp/filters.py` is the
 "New picks in …" value. `get_current_rediscover_shelf` returns data only.
